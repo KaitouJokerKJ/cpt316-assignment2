@@ -326,7 +326,7 @@ if __name__ == "__main__":
         print(food)
 
     # Calculate waste rates using the database records
-    waste_rates = calculate_waste_rate(sample_food)
+    waste_rates = calculate_waste_rate(foods)
 
     print("Waste rates by category:")
 

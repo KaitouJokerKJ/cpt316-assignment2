@@ -1,4 +1,6 @@
 from flask import Flask, jsonify, request
+from flask_cors import CORS
+
 from app import (
     create_database,
     view_food,
@@ -11,14 +13,30 @@ from app import (
 # Set up the Flask application
 api = Flask(__name__)
 
-# GET - Retrieve all food batches from the database
+# Allow the local dashboard and Node-RED UI to access the API
+CORS(api, resources={
+    r"/batches.*": {
+        "origins": [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:1880",
+            "http://127.0.0.1:1880"
+        ]
+    }
+})
+
+# Create the database table when the API starts
+create_database()
+
+
+# GET - Retrieve all food batches
 @api.route("/batches", methods=["GET"])
 def get_batches():
 
     foods = view_food()
     food_list = []
 
-    # Convert the database records into JSON-friendly dictionaries
+    # Convert database records into dictionaries
     for food in foods:
         food_data = {
             "batch_id": food[0],
@@ -35,17 +53,17 @@ def get_batches():
     return jsonify(food_list)
 
 
-# POST - Add a new food batch into the database
+# POST - Add a new food batch
 @api.route("/batches", methods=["POST"])
 def create_batch():
 
-    # Get the food details sent by the user
+    # Read the JSON data received
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON data"}), 400
 
-    # Check whether all required fields are provided
+    # Check all required fields
     required_fields = [
         "item_name",
         "category",
@@ -57,9 +75,10 @@ def create_batch():
 
     for field in required_fields:
         if field not in data:
-            return jsonify({"error": f"Missing field: {field}"}), 400
+            return jsonify({
+                "error": f"Missing field: {field}"
+            }), 400
 
-    # Get the values from the request
     item_name = data["item_name"]
     category = data["category"]
     weight = data["weight_kg"]
@@ -67,15 +86,19 @@ def create_batch():
     temperature = data["ambient_temp_c"]
     status = data["status"]
 
-    # Check whether the food information is valid
+    # Validate the food details
     if not validate_food(
-        item_name, category, weight, hours, temperature, status
+        item_name, category, weight,
+        hours, temperature, status
     ):
-        return jsonify({"error": "Invalid food information"}), 400
+        return jsonify({
+            "error": "Invalid food information"
+        }), 400
 
-    # Add the food batch and get its assigned ID
+    # Save the food batch and retrieve its ID
     batch_id = add_food(
-        item_name, category, weight, hours, temperature, status
+        item_name, category, weight,
+        hours, temperature, status
     )
 
     return jsonify({
@@ -84,26 +107,29 @@ def create_batch():
     }), 201
 
 
-# PATCH - Update selected details of an existing food batch
+# PATCH - Update selected food details
 @api.route("/batches/<int:batch_id>", methods=["PATCH"])
 def update_batch(batch_id):
 
-    # Get the details that need to be updated
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict) or not data:
-        return jsonify({"error": "Invalid JSON data"}), 400
+        return jsonify({
+            "error": "Invalid JSON data"
+        }), 400
 
-    # Validate and update the selected fields
+    # Update the requested fields after validation
     result = update_food_details(batch_id, data)
 
-    # Return an error if the batch does not exist
     if result == "not_found":
-        return jsonify({"error": "Food not found"}), 404
+        return jsonify({
+            "error": "Food not found"
+        }), 404
 
-    # Return an error if the new information is invalid
     if result == "invalid":
-        return jsonify({"error": "Invalid food information"}), 400
+        return jsonify({
+            "error": "Invalid food information"
+        }), 400
 
     return jsonify({
         "message": "Food updated successfully",
@@ -112,20 +138,22 @@ def update_batch(batch_id):
     }), 200
 
 
-# DELETE - Remove a food batch using its ID
+# DELETE - Remove an existing food batch
 @api.route("/batches/<int:batch_id>", methods=["DELETE"])
 def delete_batch(batch_id):
 
-    # Retrieve existing food records
     foods = view_food()
 
-    # Check whether the selected food batch exists
-    food_exists = any(food[0] == batch_id for food in foods)
+    # Check whether the batch exists
+    food_exists = any(
+        food[0] == batch_id for food in foods
+    )
 
     if not food_exists:
-        return jsonify({"error": "Food not found"}), 404
+        return jsonify({
+            "error": "Food not found"
+        }), 404
 
-    # Delete the selected food batch
     delete_food(batch_id)
 
     return jsonify({
@@ -134,7 +162,6 @@ def delete_batch(batch_id):
     }), 200
 
 
-# Run the Flask API server
+# Start the Flask development server
 if __name__ == "__main__":
-    create_database()
     api.run(debug=True)
