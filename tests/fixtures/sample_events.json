@@ -1,0 +1,8 @@
+{
+  "events": [
+    { "category": "dairy", "status": "discarded", "quantity": 1 },
+    { "category": "dairy", "status": "consumed", "quantity": 3 },
+    { "category": "produce", "status": "discarded", "quantity": 2 },
+    { "category": "grains", "status": "consumed", "quantity": 5 }
+  ]
+}

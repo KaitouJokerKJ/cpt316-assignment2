@@ -58,3 +58,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.tmp
+*.exe
+__pycache__/
+_test_input.json

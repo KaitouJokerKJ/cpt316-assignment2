@@ -1,0 +1,9 @@
+{
+  "today": "2026-12-25",
+  "items": [
+    { "id": 1, "name": "Milk", "category": "dairy", "quantity": 1, "expiry_date": "2026-12-26", "discarded_count": 2 },
+    { "id": 2, "name": "Rice", "category": "grains", "quantity": 5, "expiry_date": "2027-06-01", "discarded_count": 0 },
+    { "id": 3, "name": "Spinach", "category": "produce", "quantity": 2, "expiry_date": "2026-12-24", "discarded_count": 1 },
+    { "id": 4, "name": "Yogurt", "category": "dairy", "quantity": 3, "expiry_date": "2026-12-28", "discarded_count": 0 }
+  ]
+}
