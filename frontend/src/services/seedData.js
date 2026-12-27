@@ -9,9 +9,8 @@ import { addDaysFromToday, scoreFoodBatch } from './scoringEngine.js';
 export const DEFAULT_CONFIG = {
   mode: 'simulator',
   nodeRedWsUrl: 'ws://127.0.0.1:1880/ws/freshtrack',
-  nodeRedHttpUrl: 'http://127.0.0.1:1880/api/batches',
-  pythonApiUrl: 'http://127.0.0.1:5000/batches',
-  analyticsApiUrl: 'http://127.0.0.1:8081',
+  nodeRedSyncUrl: '/nodered/api/freshtrack/sync',
+  nodeRedHttpUrl: '/nodered/api/batches',
   ambientTempC: 4,
   autoCheckEnabled: true,
   autoCheckIntervalSec: 30,

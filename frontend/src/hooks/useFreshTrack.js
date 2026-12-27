@@ -9,12 +9,8 @@ import {
 import { eventBus } from '../services/eventBus.js';
 import {
   connectNodeRedBridge,
-  createMember1Batch,
-  deleteMember1Batch,
-  fetchMember1Batches,
   postBatchToNodeRed,
-  scoreWithMember2,
-  updateMember1Batch,
+  syncViaNodeRed,
 } from '../services/liveBridge.js';
 import {
   addDaysFromToday,
@@ -24,7 +20,6 @@ import {
   formatActionLabel,
   scoreFoodBatch,
   toMember1Payload,
-  toMember2Payload,
   validateBatchInput,
 } from '../services/scoringEngine.js';
 import {
@@ -40,6 +35,9 @@ const STORAGE_KEYS = {
   alertsAck: 'freshtrack_alerts_ack_v1',
   config: 'freshtrack_config_v1',
 };
+
+const DEFAULT_NODERED_SYNC_URL = '/nodered/api/freshtrack/sync';
+const DEFAULT_NODERED_BATCH_URL = '/nodered/api/batches';
 
 function readStorage(key, fallback) {
   try {
@@ -124,6 +122,11 @@ export function useFreshTrack() {
   const [lastCheckAt, setLastCheckAt] = useState(() => new Date().toISOString());
   const presetCursorRef = useRef(0);
   const previousAlertsRef = useRef(new Map());
+  const inventoryRef = useRef(inventory);
+
+  useEffect(() => {
+    inventoryRef.current = inventory;
+  }, [inventory]);
 
   // Subscribe UI log to decoupled eventBus
   useEffect(() => {
@@ -188,7 +191,7 @@ export function useFreshTrack() {
       const validation = validateBatchInput(input);
       if (!validation.valid) {
         eventBus.emit({
-          stage: 'Python',
+          stage: 'Node-RED',
           type: 'validation_error',
           summary: `Rejected "${input.name || 'Unnamed'}" — ${Object.values(validation.errors)[0]}`,
           payload: validation.errors,
@@ -197,7 +200,7 @@ export function useFreshTrack() {
       }
 
       eventBus.emit({
-        stage: 'Python',
+        stage: 'Node-RED',
         type: 'validation_ok',
         summary: `Validated & normalized "${input.name}" (${input.category} / ${input.storageZone})`,
         payload: {
@@ -244,35 +247,37 @@ export function useFreshTrack() {
       }
 
       if (config.mode === 'live' && source === 'manual') {
-        const m1Payload = toMember1Payload(input, config.ambientTempC, FoodStatus.Active);
-        void createMember1Batch(config.pythonApiUrl, m1Payload).then((res) => {
-          if (res.ok && res.batchId != null) {
-            setInventory((prev) =>
-              prev.map((item) =>
-                item.id === newBatch.id ? { ...item, member1BatchId: res.batchId } : item
-              )
-            );
+        const batchPayload = toMember1Payload(input, config.ambientTempC, FoodStatus.Active);
+        const batchUrl = config.nodeRedHttpUrl || DEFAULT_NODERED_BATCH_URL;
+        void postBatchToNodeRed(batchUrl, batchPayload).then((res) => {
+          if (res.ok) {
+            if (res.batchId != null) {
+              setInventory((prev) =>
+                prev.map((item) =>
+                  item.id === newBatch.id ? { ...item, member1BatchId: res.batchId } : item
+                )
+              );
+            }
             eventBus.emit({
-              stage: 'Python',
+              stage: 'Node-RED',
               type: 'validation_ok',
-              summary: `Saved "${input.name}" to SQLite as batch_id #${res.batchId}`,
-              payload: { batch_id: res.batchId, ...m1Payload },
+              summary: `Forwarded "${input.name}" via Node-RED${res.batchId != null ? ` (batch_id #${res.batchId})` : ''}`,
+              payload: { batch_id: res.batchId, ...batchPayload },
             });
-          } else if (!res.ok) {
+          } else {
             eventBus.emit({
-              stage: 'Python',
+              stage: 'Node-RED',
               type: 'validation_error',
-              summary: `Member 1 API offline/rejected POST: ${res.message}`,
-              payload: m1Payload,
+              summary: `Node-RED POST /api/batches failed: ${res.message}`,
+              payload: batchPayload,
             });
           }
         });
-        void postBatchToNodeRed(config.nodeRedHttpUrl, m1Payload);
       }
 
       return { ok: true, batch: newBatch };
     },
-    [config.ambientTempC, config.mode, config.nodeRedHttpUrl, config.pythonApiUrl]
+    [config.ambientTempC, config.mode, config.nodeRedHttpUrl]
   );
 
   // Connect WebSocket bridge when Live mode is enabled
@@ -338,86 +343,64 @@ export function useFreshTrack() {
         payload: { id, riskScore: scoring.riskScore, action: scoring.action },
       });
 
-      if (config.mode === 'live') {
-        const target = inventory.find((item) => item.id === id);
-        if (target?.member1BatchId != null) {
-          const patchPayload = toMember1Payload(input, config.ambientTempC, target.status);
-          void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, patchPayload);
-        }
-      }
-
       return { ok: true };
     },
-    [config.ambientTempC, config.mode, config.pythonApiUrl, inventory]
+    [config.ambientTempC]
   );
 
-  const deleteBatch = useCallback(
-    (id) => {
-      const target = inventory.find((item) => item.id === id);
-      if (target) {
-        eventBus.emit({
-          stage: 'Dashboard',
-          type: 'alert_resolved',
-          summary: `Removed ${target.batchCode} (${target.name}) from inventory`,
-        });
-        if (config.mode === 'live' && target.member1BatchId != null) {
-          void deleteMember1Batch(config.pythonApiUrl, target.member1BatchId);
-        }
-      }
-      setInventory((prev) => prev.filter((item) => item.id !== id));
-    },
-    [config.mode, config.pythonApiUrl, inventory]
-  );
-
-  const resolveBatch = useCallback(
-    (id, outcome, reason, notes) => {
-      const target = inventory.find((item) => item.id === id);
-      if (!target) return;
-
-      const statusMap = {
-        Consumed: FoodStatus.Consumed,
-        Donated: FoodStatus.Donated,
-        Discarded: FoodStatus.Discarded,
-      };
-
-      setInventory((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? { ...item, status: statusMap[outcome], updatedAt: new Date().toISOString() }
-            : item
-        )
-      );
-
-      const entry = {
-        id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        batchId: target.id,
-        itemName: target.name,
-        category: target.category,
-        outcome,
-        quantity: target.quantity,
-        unit: target.unit,
-        estimatedValue: target.estimatedValue,
-        reason: outcome === 'Discarded' ? reason ?? WasteReason.Expired : undefined,
-        recordedAt: new Date().toISOString(),
-        notes,
-      };
-
-      setWasteLogs((prev) => [entry, ...prev]);
-
-      if (config.mode === 'live' && target.member1BatchId != null) {
-        const apiStatus = outcome === 'Discarded' ? 'Discarded' : 'Consumed';
-        void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, { status: apiStatus });
-      }
-
+  const deleteBatch = useCallback((id) => {
+    const target = inventoryRef.current.find((item) => item.id === id);
+    if (target) {
       eventBus.emit({
         stage: 'Dashboard',
-        type: 'waste_recorded',
-        summary: `Marked ${target.name} as ${outcome}${entry.reason ? ` (${entry.reason})` : ''}`,
-        payload: { batchCode: target.batchCode, outcome, value: target.estimatedValue },
+        type: 'alert_resolved',
+        summary: `Removed ${target.batchCode} (${target.name}) from inventory`,
       });
-    },
-    [config.mode, config.pythonApiUrl, inventory]
-  );
+    }
+    setInventory((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const resolveBatch = useCallback((id, outcome, reason, notes) => {
+    const target = inventoryRef.current.find((item) => item.id === id);
+    if (!target) return;
+
+    const statusMap = {
+      Consumed: FoodStatus.Consumed,
+      Donated: FoodStatus.Donated,
+      Discarded: FoodStatus.Discarded,
+    };
+
+    setInventory((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, status: statusMap[outcome], updatedAt: new Date().toISOString() }
+          : item
+      )
+    );
+
+    const entry = {
+      id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      batchId: target.id,
+      itemName: target.name,
+      category: target.category,
+      outcome,
+      quantity: target.quantity,
+      unit: target.unit,
+      estimatedValue: target.estimatedValue,
+      reason: outcome === 'Discarded' ? reason ?? WasteReason.Expired : undefined,
+      recordedAt: new Date().toISOString(),
+      notes,
+    };
+
+    setWasteLogs((prev) => [entry, ...prev]);
+
+    eventBus.emit({
+      stage: 'Dashboard',
+      type: 'waste_recorded',
+      summary: `Marked ${target.name} as ${outcome}${entry.reason ? ` (${entry.reason})` : ''}`,
+      payload: { batchCode: target.batchCode, outcome, value: target.estimatedValue },
+    });
+  }, []);
 
   const logManualWaste = useCallback((entry) => {
     const newEntry = {
@@ -559,36 +542,34 @@ export function useFreshTrack() {
   );
 
   const syncWithLiveApis = useCallback(async () => {
+    const syncUrl = config.nodeRedSyncUrl || DEFAULT_NODERED_SYNC_URL;
     setBridgeState('connecting');
-    setBridgeMessage(`Syncing with Member 1 (${config.pythonApiUrl})...`);
+    setBridgeMessage(`Syncing via Node-RED (${syncUrl})...`);
 
-    const m1Res = await fetchMember1Batches(config.pythonApiUrl);
-    if (!m1Res.ok) {
+    const syncRes = await syncViaNodeRed(syncUrl);
+    if (!syncRes.ok) {
       setBridgeState('error');
-      setBridgeMessage(`Member 1 unreachable: ${m1Res.message}`);
+      setBridgeMessage(`Node-RED sync failed: ${syncRes.message}`);
       eventBus.emit({
-        stage: 'Python',
+        stage: 'Node-RED',
         type: 'validation_error',
-        summary: `GET /batches failed: ${m1Res.message}`,
-        payload: { url: config.pythonApiUrl },
+        summary: `GET /api/freshtrack/sync failed: ${syncRes.message}`,
+        payload: { url: syncUrl },
       });
-      return { ok: false, message: m1Res.message };
+      return { ok: false, message: syncRes.message };
     }
 
-    const syncedItems = m1Res.data.map((row) => fromMember1Batch(row, config.ambientTempC));
+    const syncedItems = syncRes.batches.map((row) => fromMember1Batch(row, config.ambientTempC));
     eventBus.emit({
-      stage: 'Python',
+      stage: 'Node-RED',
       type: 'batch_received',
-      summary: `Fetched ${syncedItems.length} batch${syncedItems.length === 1 ? '' : 'es'} from Member 1 Flask SQLite`,
-      payload: m1Res.data,
+      summary: `Fetched ${syncedItems.length} batch${syncedItems.length === 1 ? '' : 'es'} via Node-RED gateway`,
+      payload: syncRes.batches,
     });
 
-    const m2Payload = toMember2Payload(syncedItems, wasteLogs, config.ambientTempC, 5);
-    const m2Res = await scoreWithMember2(config.analyticsApiUrl, m2Payload);
-
-    if (m2Res.ok && Array.isArray(m2Res.data?.recommendations)) {
+    if (syncRes.recommendations.length > 0) {
       const recMap = new Map(
-        m2Res.data.recommendations.map((rec) => [Number(rec.batch_id ?? rec.id), rec])
+        syncRes.recommendations.map((rec) => [Number(rec.batch_id ?? rec.id), rec])
       );
       const scoredItems = syncedItems.map((item) => {
         const rec = recMap.get(Number(item.member1BatchId));
@@ -608,7 +589,7 @@ export function useFreshTrack() {
             disposition: rec.disposition,
             action,
             actionLabel: formatActionLabel(action),
-            rationale: `Scored by Member 2 C++ engine (${rawScore.toFixed(1)}) → ${rec.disposition}.`,
+            rationale: `Scored by C++ engine via Node-RED (${rawScore.toFixed(1)}) → ${rec.disposition}.`,
           },
         };
       });
@@ -616,31 +597,22 @@ export function useFreshTrack() {
       setInventory(scoredItems);
       setLastCheckAt(new Date().toISOString());
       setBridgeState('connected');
-      setBridgeMessage(`Synced ${scoredItems.length} batches via Member 1 + Member 2 C++ API`);
+      setBridgeMessage(`Synced ${scoredItems.length} batches + C++ scores via Node-RED`);
       eventBus.emit({
         stage: 'C++',
         type: 'scored',
-        summary: `Member 2 scored ${m2Res.data.recommendations.length} active batch(es) via /api/expiry/score`,
-        payload: m2Res.data,
+        summary: `Received ${syncRes.recommendations.length} scored recommendation(s) via Node-RED`,
+        payload: syncRes.recommendations,
       });
       return { ok: true, count: scoredItems.length, scored: true };
     }
 
-    // Member 2 unreachable/CORS — still display Member 1 data scored by JS mirror
     setInventory(syncedItems);
     setLastCheckAt(new Date().toISOString());
     setBridgeState('connected');
-    setBridgeMessage(
-      `Loaded ${syncedItems.length} batches from Member 1 (Member 2 offline — using JS mirror)`
-    );
-    eventBus.emit({
-      stage: 'C++',
-      type: 'validation_error',
-      summary: `Member 2 /api/expiry/score unreachable (${m2Res.message}); used local OOP mirror`,
-      payload: { url: `${config.analyticsApiUrl}/api/expiry/score` },
-    });
+    setBridgeMessage(`Loaded ${syncedItems.length} batches via Node-RED (using local JS mirror scores)`);
     return { ok: true, count: syncedItems.length, scored: false };
-  }, [config.ambientTempC, config.analyticsApiUrl, config.pythonApiUrl, wasteLogs]);
+  }, [config.ambientTempC, config.nodeRedSyncUrl]);
 
   return {
     inventory,

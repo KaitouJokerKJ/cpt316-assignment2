@@ -1,16 +1,8 @@
 [
     {
-        "id": "b6cd24025806ee61",
-        "type": "tab",
-        "label": "Flow 1",
-        "disabled": false,
-        "info": "",
-        "env": []
-    },
-    {
         "id": "d6ab8537ac42e469",
         "type": "inject",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "",
         "props": [
             {
@@ -44,7 +36,7 @@
     {
         "id": "08010f5bb553e5b0",
         "type": "http request",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Fetch Batches",
         "method": "GET",
         "ret": "obj",
@@ -55,7 +47,7 @@
         "proxy": "",
         "insecureHTTPParser": false,
         "authType": "",
-        "senderr": false,
+        "senderr": true,
         "headers": [],
         "x": 280,
         "y": 320,
@@ -68,9 +60,9 @@
     {
         "id": "a07ced2cbd5b06ad",
         "type": "function",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Translate Schema",
-        "func": "if (msg.statusCode !== 200) {\n    node.warn(`Fetch Batches failed with HTTP ${msg.statusCode}`);\n    return null;\n}\n\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\n\nconst rawBatches = Array.isArray(msg.payload)\n    ? msg.payload\n    : (msg.payload && Array.isArray(msg.payload.batches) ? msg.payload.batches : []);\n\nif (rawBatches.length === 0) {\n    node.warn(\"No batches returned from :5000 — skipping expiry scoring.\");\n    return null;\n}\n\nconst items = rawBatches.map(item => {\n    const hours = Number(item.hours_to_expiry ?? 0);\n    const expiryDate = item.expiry_date\n        ? item.expiry_date\n        : new Date(now.getTime() + hours * 3600 * 1000).toISOString().slice(0, 10);\n\n    const status = item.status ? String(item.status).toLowerCase() : \"\";\n\n    return {\n        id: item.batch_id,\n        name: item.item_name,\n        category: item.category || \"general\",\n        quantity: item.weight_kg,\n        hours_to_expiry: hours,\n        expiry_date: expiryDate,\n        status,\n        discarded_count: status === \"discarded\" ? 1 : 0\n    };\n});\n\nmsg.payload = {\n    today,\n    items,\n    events: [],\n    top_n: 5\n};\n\nmsg.headers = {\n    \"Content-Type\": \"application/json\"\n};\nmsg.requestTimeout = 5000;\n\nreturn msg;",
+        "func": "if (msg.statusCode !== 200) {\n    node.warn(`Fetch Batches failed with HTTP ${msg.statusCode}`);\n    return null;\n}\n\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\n\nconst rawBatches = Array.isArray(msg.payload)\n    ? msg.payload\n    : (msg.payload && Array.isArray(msg.payload.batches) ? msg.payload.batches : []);\n\nif (rawBatches.length === 0) {\n    node.warn(\"No batches returned from :5000 — skipping expiry scoring.\");\n    return null;\n}\n\nmsg._rawBatches = rawBatches;\n\nconst items = rawBatches.map(item => {\n    const hours = Number(item.hours_to_expiry ?? 0);\n    const expiryDate = item.expiry_date\n        ? item.expiry_date\n        : new Date(now.getTime() + hours * 3600 * 1000).toISOString().slice(0, 10);\n\n    const status = item.status ? String(item.status).toLowerCase() : \"\";\n\n    return {\n        id: item.batch_id,\n        name: item.item_name,\n        category: item.category || \"general\",\n        quantity: item.weight_kg,\n        hours_to_expiry: hours,\n        expiry_date: expiryDate,\n        status,\n        discarded_count: status === \"discarded\" ? 1 : 0\n    };\n});\n\nmsg.payload = {\n    today,\n    items,\n    events: [],\n    top_n: 5\n};\n\nmsg.headers = {\n    \"Content-Type\": \"application/json\"\n};\nmsg.requestTimeout = 5000;\n\nreturn msg;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -89,7 +81,7 @@
     {
         "id": "995db15405a87a58",
         "type": "http request",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Score Expiry",
         "method": "POST",
         "ret": "obj",
@@ -100,20 +92,21 @@
         "proxy": "",
         "insecureHTTPParser": false,
         "authType": "",
-        "senderr": false,
+        "senderr": true,
         "headers": [],
         "x": 670,
         "y": 320,
         "wires": [
             [
-                "3d1ebfd22e8766d3"
+                "3d1ebfd22e8766d3",
+                "8bc6c2f767aab670"
             ]
         ]
     },
     {
         "id": "3d1ebfd22e8766d3",
         "type": "debug",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Scoring Output",
         "active": true,
         "tosidebar": true,
@@ -130,7 +123,7 @@
     {
         "id": "ab19e6ec7774acfa",
         "type": "debug",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Translated Batches",
         "active": false,
         "tosidebar": true,
@@ -147,7 +140,7 @@
     {
         "id": "9cf6fabc205b2ea8",
         "type": "catch",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "Catch API Outages",
         "scope": null,
         "uncaught": false,
@@ -162,7 +155,7 @@
     {
         "id": "3d6d6cefa93b487d",
         "type": "debug",
-        "z": "b6cd24025806ee61",
+        "z": "7df59b8e5f7de069",
         "name": "API Error",
         "active": true,
         "tosidebar": true,
@@ -175,5 +168,165 @@
         "x": 520,
         "y": 500,
         "wires": []
+    },
+    {
+        "id": "a882ce5e286e64f3",
+        "type": "http in",
+        "z": "7df59b8e5f7de069",
+        "name": "GET /api/freshtrack/sync",
+        "url": "/api/freshtrack/sync",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 150,
+        "y": 240,
+        "wires": [
+            [
+                "08010f5bb553e5b0"
+            ]
+        ]
+    },
+    {
+        "id": "8bc6c2f767aab670",
+        "type": "function",
+        "z": "7df59b8e5f7de069",
+        "name": "Pack Sync Response",
+        "func": "if (!msg.res) return null;\n\nconst recPayload = msg.payload || {};\nmsg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\nmsg.payload = {\n    today: recPayload.today || new Date().toISOString().slice(0, 10),\n    batches: msg._rawBatches || [],\n    recommendations: Array.isArray(recPayload.recommendations) ? recPayload.recommendations : []\n};\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 900,
+        "y": 260,
+        "wires": [
+            [
+                "ff79a6af4ac6b278",
+                "55ae9b3cba98a0d1"
+            ]
+        ]
+    },
+    {
+        "id": "ff79a6af4ac6b278",
+        "type": "http response",
+        "z": "7df59b8e5f7de069",
+        "name": "Sync Response",
+        "statusCode": "200",
+        "headers": {},
+        "x": 1140,
+        "y": 260,
+        "wires": []
+    },
+    {
+        "id": "f6185b74702c695c",
+        "type": "http in",
+        "z": "7df59b8e5f7de069",
+        "name": "POST /api/batches",
+        "url": "/api/batches",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 250,
+        "y": 600,
+        "wires": [
+            [
+                "cf89b4604d3a4449"
+            ]
+        ]
+    },
+    {
+        "id": "cf89b4604d3a4449",
+        "type": "http request",
+        "z": "7df59b8e5f7de069",
+        "name": "Flask POST /batches",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://127.0.0.1:5000/batches",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 500,
+        "y": 600,
+        "wires": [
+            [
+                "3cec61701b7eeff5"
+            ]
+        ]
+    },
+    {
+        "id": "3cec61701b7eeff5",
+        "type": "function",
+        "z": "7df59b8e5f7de069",
+        "name": "Pass Batch Response",
+        "func": "msg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\n\n// Forward Flask's status code (e.g., 201 Created, 400 Bad Request), fallback to 200\nmsg.statusCode = msg.statusCode || 200;\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 740,
+        "y": 600,
+        "wires": [
+            [
+                "4787be0647e58f62"
+            ]
+        ]
+    },
+    {
+        "id": "4787be0647e58f62",
+        "type": "http response",
+        "z": "7df59b8e5f7de069",
+        "name": "Batch Response",
+        "statusCode": "",
+        "headers": {},
+        "x": 960,
+        "y": 600,
+        "wires": []
+    },
+    {
+        "id": "e7a008135dcf3353",
+        "type": "websocket out",
+        "z": "7df59b8e5f7de069",
+        "name": "WS FreshTrack Out",
+        "server": "dd93efa4ec9e3067",
+        "client": "",
+        "x": 1410,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "55ae9b3cba98a0d1",
+        "type": "function",
+        "z": "7df59b8e5f7de069",
+        "name": "Pack WS Sync Payload",
+        "func": "const count = Array.isArray(msg.payload?.recommendations)\n    ? msg.payload.recommendations.length\n    : (Array.isArray(msg.payload?.batches) ? msg.payload.batches.length : 0);\n\nreturn {\n    payload: JSON.stringify({\n        stage: \"Node-RED\",\n        type: \"bridge_synced\",\n        timestamp: new Date().toISOString(),\n        summary: `Synced ${count} batch(es)`\n    })\n};",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1170,
+        "y": 180,
+        "wires": [
+            [
+                "e7a008135dcf3353"
+            ]
+        ]
+    },
+    {
+        "id": "dd93efa4ec9e3067",
+        "type": "websocket-listener",
+        "path": "/ws/freshtrack",
+        "wholemsg": "false"
     }
 ]

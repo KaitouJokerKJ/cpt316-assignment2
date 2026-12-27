@@ -109,7 +109,7 @@ export function PipelineView({
       {
         id: 't1',
         name: 'Input validation accepts valid batch payload',
-        description: 'Ensures Member 1 validator contract passes well-formed records.',
+        description: 'Ensures validator contract passes well-formed records.',
         status: validCheck.valid ? 'passed' : 'failed',
         detail: validCheck.valid ? '0 validation errors returned' : JSON.stringify(validCheck.errors),
         ranAt: now,
@@ -125,7 +125,7 @@ export function PipelineView({
       {
         id: 't3',
         name: 'ChilledMeat sigmoid score rises with ambient heat',
-        description: 'Mirrors Member 2 engine.cpp: 2°C vs 10°C ambient temperature.',
+        description: 'Mirrors C++ engine.cpp: 2°C vs 10°C ambient temperature.',
         status: warmMeat.rawPriorityScore > coldMeat.rawPriorityScore ? 'passed' : 'failed',
         detail: `2°C → ${coldMeat.rawPriorityScore.toFixed(1)}, 10°C → ${warmMeat.rawPriorityScore.toFixed(1)}`,
         ranAt: now,
@@ -174,7 +174,7 @@ export function PipelineView({
         <div>
           <h2 className="page-title">Live Pipeline &amp; Integration</h2>
           <p className="page-subtitle">
-            Connect Member 4&apos;s dashboard directly to Node-RED, Python, and C++ services or run the built-in demo simulator.
+            Route all frontend sync and batch traffic through the Node-RED gateway (/nodered) or run the built-in demo simulator.
           </p>
         </div>
 
@@ -196,32 +196,32 @@ export function PipelineView({
         </div>
       </div>
 
-      {/* 4-Member Architecture Strip */}
+      {/* Gateway Architecture Strip */}
       <div className="card card-padded">
         <p className="summary-cell-label mb-3">
-          Group Architecture &amp; Paradigm Handoff
+          Gateway Architecture &amp; Paradigm Handoff
         </p>
         <div className="arch-grid">
           {[
             {
-              member: 'Member 1 · Python Flask (:5000)',
+              member: 'Frontend (:3000)',
+              paradigm: 'Event-Bound UI',
+              role: 'Calls /nodered/api/freshtrack/sync and /nodered/api/batches via Vite proxy.',
+            },
+            {
+              member: 'Node-RED Gateway (:1880)',
+              paradigm: 'Event-Driven / Flow-Based',
+              role: 'Orchestrates Flask (:5000) and C++ (:8081), translates schemas, and adds CORS.',
+            },
+            {
+              member: 'Flask Storage (:5000)',
               paradigm: 'Procedural / Functional',
               role: 'SQLite CRUD (/batches): GET, POST, PATCH, DELETE with field validation.',
             },
             {
-              member: 'Member 2 · C++ Engine (:8081)',
+              member: 'C++ Scoring Engine (:8081)',
               paradigm: 'Object-Oriented (OOP)',
               role: 'ChilledMeat, Dairy, FreshProduce, GenericBatch sigmoid scoring & waste summary.',
-            },
-            {
-              member: 'Member 3 · Node-RED (:1880)',
-              paradigm: 'Event-Driven / Flow-Based',
-              role: 'Fetches :5000/batches, translates schema, posts to :8081/api/expiry/score.',
-            },
-            {
-              member: 'Member 4 · Frontend (:3000)',
-              paradigm: 'Event-Bound UI',
-              role: 'Reactive dashboard, alerts, analytics, and live sync across all 3 services.',
             },
           ].map((node, idx) => (
             <div key={node.member} className="arch-node">
@@ -263,7 +263,7 @@ export function PipelineView({
           <div className="stack-sm pt-1">
             <div>
               <label className="form-label form-label-tight">
-                Node-RED WebSocket URL (Member 3)
+                Node-RED WebSocket URL
               </label>
               <input
                 type="text"
@@ -276,23 +276,23 @@ export function PipelineView({
             <div className="form-grid-2 gap-3">
               <div>
                 <label className="form-label form-label-tight">
-                  Member 1 Flask API URL (:5000)
+                  Node-RED Sync Endpoint (GET)
                 </label>
                 <input
                   type="text"
-                  value={config.pythonApiUrl}
-                  onChange={(e) => onUpdateConfig({ pythonApiUrl: e.target.value })}
+                  value={config.nodeRedSyncUrl || '/nodered/api/freshtrack/sync'}
+                  onChange={(e) => onUpdateConfig({ nodeRedSyncUrl: e.target.value })}
                   className="form-input form-input-mono"
                 />
               </div>
               <div>
                 <label className="form-label form-label-tight">
-                  Member 2 Analytics API URL (:8081)
+                  Node-RED Batch Endpoint (POST)
                 </label>
                 <input
                   type="text"
-                  value={config.analyticsApiUrl || 'http://127.0.0.1:8081'}
-                  onChange={(e) => onUpdateConfig({ analyticsApiUrl: e.target.value })}
+                  value={config.nodeRedHttpUrl || '/nodered/api/batches'}
+                  onChange={(e) => onUpdateConfig({ nodeRedHttpUrl: e.target.value })}
                   className="form-input form-input-mono"
                 />
               </div>
@@ -441,7 +441,7 @@ export function PipelineView({
                 )
               : JSON.stringify(
                   {
-                    member1BatchSchema: {
+                    batchSchema: {
                       batch_id: 1,
                       item_name: 'Milk',
                       category: 'Dairy',
@@ -450,7 +450,7 @@ export function PipelineView({
                       ambient_temp_c: 4.0,
                       status: 'Available',
                     },
-                    member2ScoreEndpoint: 'POST http://127.0.0.1:8081/api/expiry/score',
+                    gatewaySyncEndpoint: 'GET /nodered/api/freshtrack/sync',
                   },
                   null,
                   2
@@ -459,7 +459,7 @@ export function PipelineView({
         </section>
       </div>
 
-      {/* Member 4 UI Verification Test Suite */}
+      {/* UI Verification Test Suite */}
       <section className="card">
         <div className="card-header card-header-strong card-header-wrap">
           <div>

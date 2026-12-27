@@ -39,15 +39,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
-        '/m1': {
-          target: 'http://127.0.0.1:5000',
+        '/nodered': {
+          target: 'http://127.0.0.1:1880',
           changeOrigin: true,
-          rewrite: (p) => p.replace(/^\/m1/, ''),
-        },
-        '/m2': {
-          target: 'http://127.0.0.1:8081',
-          changeOrigin: true,
-          rewrite: (p) => p.replace(/^\/m2/, ''),
+          rewrite: (p) => p.replace(/^\/nodered/, ''),
         },
       },
     },

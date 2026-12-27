@@ -1,175 +1,49 @@
 /**
- * Live integration adapters for:
- * - Member 1 (Python Flask + SQLite): http://127.0.0.1:5000/batches
- * - Member 2 (C++ OOP Analytics API): http://127.0.0.1:8081/api/*
- * - Member 3 (Node-RED WebSocket/HTTP): http://127.0.0.1:1880
+ * Live integration adapter for the Node-RED gateway:
+ * - Sync (GET): /nodered/api/freshtrack/sync
+ * - Batch write (POST): /nodered/api/batches
+ * - Realtime stream (WS): ws://127.0.0.1:1880/ws/freshtrack
  */
+
+const DEFAULT_NODERED_SYNC_URL = '/nodered/api/freshtrack/sync';
+const DEFAULT_NODERED_BATCH_URL = '/nodered/api/batches';
 
 function stripTrailingSlash(url) {
   return String(url || '').replace(/\/+$/, '');
 }
 
-/** Normalize base Member 1 URL to /batches endpoint */
-function resolveBatchesUrl(pythonApiUrl) {
-  const clean = stripTrailingSlash(pythonApiUrl || 'http://127.0.0.1:5000/batches');
-  return clean.endsWith('/batches') ? clean : `${clean}/batches`;
-}
-
-/** Member 1: GET /batches */
-export async function fetchMember1Batches(pythonApiUrl) {
-  const url = resolveBatchesUrl(pythonApiUrl);
+/** Node-RED gateway: GET /api/freshtrack/sync */
+export async function syncViaNodeRed(syncUrl) {
+  const url = stripTrailingSlash(syncUrl || DEFAULT_NODERED_SYNC_URL);
   try {
     const response = await fetch(url, { method: 'GET' });
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: `Member 1 returned HTTP ${response.status}` };
-    }
-    const data = await response.json();
-    return { ok: true, status: response.status, data: Array.isArray(data) ? data : [] };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Unable to reach Member 1 Flask API',
-    };
-  }
-}
-
-/** Member 1: POST /batches */
-export async function createMember1Batch(pythonApiUrl, payload) {
-  const url = resolveBatchesUrl(pythonApiUrl);
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
+      return {
+        ok: false,
+        status: response.status,
+        message: data.error || `Node-RED returned HTTP ${response.status}`,
+      };
     }
-    return { ok: true, status: response.status, batchId: data.batch_id, data };
-  } catch (err) {
     return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Network request failed',
+      ok: true,
+      status: response.status,
+      today: data.today,
+      batches: Array.isArray(data.batches) ? data.batches : [],
+      recommendations: Array.isArray(data.recommendations) ? data.recommendations : [],
+      data,
     };
-  }
-}
-
-/** Member 1: PATCH /batches/<batch_id> */
-export async function updateMember1Batch(pythonApiUrl, batchId, changes) {
-  const url = `${resolveBatchesUrl(pythonApiUrl)}/${batchId}`;
-  try {
-    const response = await fetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(changes),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
-    }
-    return { ok: true, status: response.status, data };
   } catch (err) {
     return {
       ok: false,
       status: 0,
-      message: err instanceof Error ? err.message : 'Network request failed',
-    };
-  }
-}
-
-/** Member 1: DELETE /batches/<batch_id> */
-export async function deleteMember1Batch(pythonApiUrl, batchId) {
-  const url = `${resolveBatchesUrl(pythonApiUrl)}/${batchId}`;
-  try {
-    const response = await fetch(url, { method: 'DELETE' });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
-    }
-    return { ok: true, status: response.status, data };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Network request failed',
-    };
-  }
-}
-
-/** Member 2: POST /api/expiry/score */
-export async function scoreWithMember2(analyticsApiUrl, payload) {
-  const url = `${stripTrailingSlash(analyticsApiUrl || 'http://127.0.0.1:8081')}/api/expiry/score`;
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
-    }
-    return { ok: true, status: response.status, data };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Unable to reach Member 2 Analytics API',
-    };
-  }
-}
-
-/** Member 2: POST /api/analytics/summary */
-export async function fetchMember2Summary(analyticsApiUrl, payload) {
-  const url = `${stripTrailingSlash(analyticsApiUrl || 'http://127.0.0.1:8081')}/api/analytics/summary`;
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
-    }
-    return { ok: true, status: response.status, data };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Unable to reach Member 2 Analytics API',
-    };
-  }
-}
-
-/** Member 2: POST /api/recommendations */
-export async function fetchMember2Recommendations(analyticsApiUrl, payload) {
-  const url = `${stripTrailingSlash(analyticsApiUrl || 'http://127.0.0.1:8081')}/api/recommendations`;
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { ok: false, status: response.status, message: data.error || `HTTP ${response.status}` };
-    }
-    return { ok: true, status: response.status, data };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      message: err instanceof Error ? err.message : 'Unable to reach Member 2 Analytics API',
+      message: err instanceof Error ? err.message : 'Unable to reach Node-RED sync endpoint',
     };
   }
 }
 
 /**
- * WebSocket adapter for Member 3 (Node-RED) when Live mode is toggled on.
+ * WebSocket adapter for Node-RED when Live mode is toggled on.
  * Gracefully reports connection failure if Node-RED WebSocket node isn't active yet.
  */
 export function connectNodeRedBridge(config, callbacks) {
@@ -232,7 +106,7 @@ export function connectNodeRedBridge(config, callbacks) {
       if (closedManually) return;
       callbacks.onStatusChange(
         'error',
-        `WebSocket closed (${config.nodeRedWsUrl}). Check Member 3 Node-RED flow.`
+        `WebSocket closed (${config.nodeRedWsUrl}). Check Node-RED flow.`
       );
     };
   } catch {
@@ -248,16 +122,29 @@ export function connectNodeRedBridge(config, callbacks) {
 }
 
 export async function postBatchToNodeRed(url, payload) {
+  const targetUrl = stripTrailingSlash(url || DEFAULT_NODERED_BATCH_URL);
   try {
-    const response = await fetch(url, {
+    const response = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      return { ok: false, status: response.status, message: `HTTP ${response.status} from endpoint` };
+      return {
+        ok: false,
+        status: response.status,
+        message: data.error || `HTTP ${response.status} from endpoint`,
+        data,
+      };
     }
-    return { ok: true, status: response.status, message: 'Batch forwarded to Node-RED' };
+    return {
+      ok: true,
+      status: response.status,
+      batchId: data.batch_id,
+      message: 'Batch forwarded to Node-RED',
+      data,
+    };
   } catch (err) {
     return {
       ok: false,
