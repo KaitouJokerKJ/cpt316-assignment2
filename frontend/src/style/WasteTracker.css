@@ -1,0 +1,27 @@
+/* ==========================================================================
+   FreshTrack — Waste Tracker Page Styles (src/style/WasteTracker.css)
+   Used only by WasteTracker.jsx
+   ========================================================================== */
+
+.summary-strip-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--lavender-border);
+  background-color: var(--white);
+  overflow: hidden;
+}
+.summary-strip-3 > .summary-cell + .summary-cell { border-top: 1px solid var(--slate-200); }
+@media (min-width: 640px) {
+  .summary-strip-3 { grid-template-columns: repeat(3, 1fr); }
+  .summary-strip-3 > .summary-cell + .summary-cell { border-top: none; border-left: 1px solid var(--slate-200); }
+}
+
+.form-grid-4 { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+@media (min-width: 640px) { .form-grid-4 { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1024px) {
+  .form-grid-4 { grid-template-columns: repeat(4, 1fr); }
+  .form-grid-4 .span-2 { grid-column: span 2; }
+}
+
+.pad-empty-waste { padding: 3rem; text-align: center; font-size: 0.75rem; color: var(--slate-500); }
