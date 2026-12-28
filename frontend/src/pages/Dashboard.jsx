@@ -35,16 +35,23 @@ export function DashboardView({
   config,
   lastCheckAt,
   isLiveSession = false,
+  liveAnalytics = null,
+  liveRecommendations = [],
   onNavigate,
   onResolveRequest,
   onRunExpiryCheck,
   onSimulateBatch,
 }) {
+  const cppSummary = liveAnalytics?.summary || null;
+
   const stats = useMemo(() => {
-    const expiringSoon = activeItems.filter(
-      (i) => i.scoring.daysRemaining <= 3 && i.scoring.daysRemaining >= 0
-    ).length;
-    const overdue = activeItems.filter((i) => i.scoring.daysRemaining < 0).length;
+    const expiringSoon = cppSummary
+      ? Number(cppSummary.expiring_soon ?? 0)
+      : activeItems.filter((i) => i.scoring.daysRemaining <= 3 && i.scoring.daysRemaining >= 0)
+          .length;
+    const overdue = cppSummary
+      ? Number(cppSummary.expired ?? 0)
+      : activeItems.filter((i) => i.scoring.daysRemaining < 0).length;
     const inventoryValue = activeItems.reduce((sum, i) => sum + i.estimatedValue, 0);
     const totalWasted = wasteLogs
       .filter((w) => w.outcome === 'Discarded')
@@ -53,7 +60,11 @@ export function DashboardView({
       .filter((w) => w.outcome === 'Consumed' || w.outcome === 'Donated')
       .reduce((sum, w) => sum + w.estimatedValue, 0);
     const totalResolved = totalWasted + totalSaved;
-    const wasteRate = totalResolved > 0 ? (totalWasted / totalResolved) * 100 : 0;
+    const wasteRate = cppSummary
+      ? Number(cppSummary.waste_rate_pct ?? 0)
+      : totalResolved > 0
+      ? (totalWasted / totalResolved) * 100
+      : 0;
 
     return {
       totalActive: activeItems.length,
@@ -64,9 +75,23 @@ export function DashboardView({
       totalSaved,
       wasteRate,
     };
-  }, [activeItems, wasteLogs]);
+  }, [activeItems, cppSummary, wasteLogs]);
+
+  const usingLiveRecommendations = liveRecommendations.length > 0;
 
   const priorityQueue = useMemo(() => {
+    if (liveRecommendations.length > 0) {
+      const byBatchId = new Map(
+        activeItems
+          .filter((item) => item.member1BatchId != null)
+          .map((item) => [Number(item.member1BatchId), item])
+      );
+      const ranked = liveRecommendations
+        .map((rec) => byBatchId.get(Number(rec.batch_id ?? rec.id)))
+        .filter(Boolean);
+      if (ranked.length > 0) return ranked.slice(0, 5);
+    }
+
     return [...activeItems]
       .sort(
         (a, b) =>
@@ -74,7 +99,7 @@ export function DashboardView({
           a.scoring.daysRemaining - b.scoring.daysRemaining
       )
       .slice(0, 6);
-  }, [activeItems]);
+  }, [activeItems, liveRecommendations]);
 
   // 14-day consumption vs waste trend
   const trendData = useMemo(() => {
@@ -163,13 +188,16 @@ export function DashboardView({
 
         <div className="kpi-card kpi-card-indigo">
           <div className="kpi-top">
-            <p className="kpi-label">Waste ratio (by value)</p>
+            <p className="kpi-label">
+              {cppSummary ? 'Waste ratio (C++ kg)' : 'Waste ratio (by value)'}
+            </p>
             <TrendingUp className="icon-md text-violet" aria-hidden="true" />
           </div>
           <p className="kpi-value">{stats.wasteRate.toFixed(1)}%</p>
           <p className="kpi-meta font-mono tabular-nums">
-            {formatCurrency(stats.totalWasted, config.currency)} wasted ·{' '}
-            {formatCurrency(stats.totalSaved, config.currency)} saved
+            {cppSummary
+              ? `${Number(cppSummary.discarded_qty).toFixed(2)} kg wasted · ${Number(cppSummary.consumed_qty).toFixed(2)} kg consumed`
+              : `${formatCurrency(stats.totalWasted, config.currency)} wasted · ${formatCurrency(stats.totalSaved, config.currency)} saved`}
           </p>
         </div>
       </div>
@@ -184,7 +212,9 @@ export function DashboardView({
                 Use First &amp; Risk Priority Queue
               </h3>
               <p className="card-subtitle">
-                Ranked deterministically by risk score and days remaining
+                {usingLiveRecommendations
+                  ? 'Top 5 ranked live by Member 2 C++ (/api/recommendations)'
+                  : 'Ranked deterministically by risk score and days remaining'}
               </p>
             </div>
             <button onClick={() => onNavigate('alerts')} className="btn-link-violet">

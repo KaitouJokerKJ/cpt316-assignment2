@@ -132,6 +132,8 @@ export default function App() {
               config={ft.config}
               lastCheckAt={ft.lastCheckAt}
               isLiveSession={ft.isLiveSession}
+              liveAnalytics={ft.liveAnalytics}
+              liveRecommendations={ft.liveRecommendations}
               onNavigate={setActiveSection}
               onResolveRequest={handleResolveRequest}
               onRunExpiryCheck={handleRunExpiryCheck}

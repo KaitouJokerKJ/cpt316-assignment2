@@ -12,6 +12,7 @@ import {
   createMember1Batch,
   deleteMember1Batch,
   fetchMember1Batches,
+  fetchMember2Recommendations,
   fetchMember2Summary,
   postBatchToNodeRed,
   scoreWithMember2,
@@ -150,6 +151,7 @@ export function useFreshTrack() {
   );
 
   const [liveAnalytics, setLiveAnalytics] = useState(null);
+  const [liveRecommendations, setLiveRecommendations] = useState([]);
   const [events, setEvents] = useState([]);
   const [bridgeState, setBridgeState] = useState('simulator');
   const [bridgeMessage, setBridgeMessage] = useState('Built-in local pipeline active');
@@ -215,7 +217,15 @@ export function useFreshTrack() {
     async (nextInventory, nextWasteLogs) => {
       if (!isLiveDb) return null;
       const m2Payload = toMember2Payload(nextInventory, nextWasteLogs, config.ambientTempC, 5);
-      const summaryRes = await fetchMember2Summary(config.analyticsApiUrl, m2Payload);
+      const [summaryRes, recsRes] = await Promise.all([
+        fetchMember2Summary(config.analyticsApiUrl, m2Payload),
+        fetchMember2Recommendations(config.analyticsApiUrl, m2Payload),
+      ]);
+      if (recsRes.ok && Array.isArray(recsRes.data?.use_first)) {
+        setLiveRecommendations(recsRes.data.use_first);
+      } else {
+        setLiveRecommendations([]);
+      }
       if (summaryRes.ok && summaryRes.data?.summary) {
         const snapshot = {
           today: summaryRes.data.today,
@@ -672,6 +682,7 @@ export function useFreshTrack() {
         setWasteLogs((prev) => prev.filter((log) => !isDemoWasteLog(log) && log.source === 'api'));
         setAcknowledgedAlertIds([]);
         setLiveAnalytics(null);
+        setLiveRecommendations([]);
         setDataSource('live');
         eventBus.emit({
           stage: 'Dashboard',
@@ -682,6 +693,7 @@ export function useFreshTrack() {
         liveAutoSyncedRef.current = false;
         setDataSource('demo');
         setLiveAnalytics(null);
+        setLiveRecommendations([]);
         setInventory(createSeedInventory(patch.ambientTempC ?? config.ambientTempC));
         setWasteLogs(createSeedWasteLogs());
         setAcknowledgedAlertIds([]);
@@ -704,6 +716,7 @@ export function useFreshTrack() {
     setAcknowledgedAlertIds([]);
     setDataSource('demo');
     setLiveAnalytics(null);
+    setLiveRecommendations([]);
     setLastCheckAt(new Date().toISOString());
     eventBus.emit({
       stage: 'Dashboard',
@@ -743,6 +756,7 @@ export function useFreshTrack() {
         setInventory([]);
         setWasteLogs([]);
         setLiveAnalytics(null);
+        setLiveRecommendations([]);
       }
       setBridgeState('error');
       setBridgeMessage(`Member 1 unreachable: ${m1Res.message}`);
@@ -768,10 +782,23 @@ export function useFreshTrack() {
     });
 
     const m2Payload = toMember2Payload(syncedItems, liveWasteLogs, config.ambientTempC, 5);
-    const [m2Res, m2SummaryRes] = await Promise.all([
+    const [m2Res, m2SummaryRes, m2RecsRes] = await Promise.all([
       scoreWithMember2(config.analyticsApiUrl, m2Payload),
       fetchMember2Summary(config.analyticsApiUrl, m2Payload),
+      fetchMember2Recommendations(config.analyticsApiUrl, m2Payload),
     ]);
+
+    if (m2RecsRes.ok && Array.isArray(m2RecsRes.data?.use_first)) {
+      setLiveRecommendations(m2RecsRes.data.use_first);
+      eventBus.emit({
+        stage: 'C++',
+        type: 'scored',
+        summary: `Member 2 /api/recommendations returned top ${m2RecsRes.data.use_first.length} use-first item(s)`,
+        payload: m2RecsRes.data,
+      });
+    } else {
+      setLiveRecommendations([]);
+    }
 
     if (m2SummaryRes.ok && m2SummaryRes.data?.summary) {
       setLiveAnalytics({
@@ -883,6 +910,7 @@ export function useFreshTrack() {
     dataSource,
     isLiveSession: isLiveDb,
     liveAnalytics,
+    liveRecommendations,
     bridgeState,
     bridgeMessage,
     lastCheckAt,

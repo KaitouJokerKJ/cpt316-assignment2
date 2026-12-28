@@ -155,7 +155,7 @@ export function toMember1Payload(input, ambientTempC = 4, uiStatus = FoodStatus.
 
   return {
     item_name: input.name.trim(),
-    category: toBackendCategory(input.category),
+    category: input.backendCategory || toBackendCategory(input.category),
     weight_kg: toWeightKg(input.quantity, input.unit),
     hours_to_expiry: Number(computeHoursToExpiry(input.expiryDate, input.hoursToExpiry).toFixed(1)),
     ambient_temp_c: Number(ambientTempC),
@@ -187,6 +187,7 @@ export function fromMember1Batch(row, fallbackTempC = 4) {
     batchCode: `M1-${String(row.batch_id).padStart(3, '0')}`,
     name: String(row.item_name || 'Unnamed Batch'),
     category,
+    backendCategory: row.category ? String(row.category) : toBackendCategory(category),
     storageZone:
       category === FoodCategory.Pantry
         ? StorageZone.Pantry
@@ -243,6 +244,14 @@ export function toMember2Payload(items, wasteLogs = [], defaultTempC = 4, topN =
   const now = new Date();
   const today = toDateInputString(now);
 
+  const normalizeCatKey = (raw) => String(raw || '').toLowerCase().replace(/[\s_-]/g, '');
+  const discardedCountByCat = new Map();
+  for (const w of wasteLogs) {
+    if (w.outcome !== 'Discarded') continue;
+    const key = normalizeCatKey(w.backendCategory || toBackendCategory(w.category));
+    discardedCountByCat.set(key, Math.min(5, (discardedCountByCat.get(key) || 0) + 1));
+  }
+
   const mappedItems = items
     .filter((item) => item.status === FoodStatus.Active)
     .map((item, idx) => {
@@ -252,20 +261,22 @@ export function toMember2Payload(items, wasteLogs = [], defaultTempC = 4, topN =
         ? item.expiryDate
         : addDaysFromToday(daysOffset);
       const numericId = item.member1BatchId ?? idx + 1;
+      const backendCat = item.backendCategory || toBackendCategory(item.category);
+      const discardedCount = discardedCountByCat.get(normalizeCatKey(backendCat)) || 0;
 
       return {
         id: numericId,
         batch_id: numericId,
         name: item.name,
         item_name: item.name,
-        category: toBackendCategory(item.category),
+        category: backendCat,
         quantity: toWeightKg(item.quantity, item.unit),
         weight_kg: toWeightKg(item.quantity, item.unit),
         hours_to_expiry: hours,
         ambient_temp_c: typeof item.ambientTempC === 'number' ? item.ambientTempC : defaultTempC,
         expiry_date: expiryDate,
         status: 'available',
-        discarded_count: 0,
+        discarded_count: discardedCount,
       };
     });
 
