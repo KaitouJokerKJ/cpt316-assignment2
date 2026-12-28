@@ -12,12 +12,14 @@ import {
   createMember1Batch,
   deleteMember1Batch,
   fetchMember1Batches,
+  fetchMember2Summary,
   postBatchToNodeRed,
   scoreWithMember2,
   updateMember1Batch,
 } from '../services/liveBridge.js';
 import {
   addDaysFromToday,
+  buildWasteLogsFromMember1,
   fromMember1Batch,
   generateBatchCode,
   mapDispositionToAction,
@@ -38,7 +40,8 @@ const STORAGE_KEYS = {
   inventory: 'freshtrack_inventory_v1',
   waste: 'freshtrack_waste_v1',
   alertsAck: 'freshtrack_alerts_ack_v1',
-  config: 'freshtrack_config_v1',
+  config: 'freshtrack_config_v2',
+  dataSource: 'freshtrack_datasource_v2',
 };
 
 function readStorage(key, fallback) {
@@ -91,25 +94,53 @@ function buildAlertsFromInventory(items, acknowledgedIds, existingMap) {
   return alerts.sort((a, b) => b.riskScore - a.riskScore || a.daysRemaining - b.daysRemaining);
 }
 
+function isDemoInventoryItem(item) {
+  return String(item?.id || '').startsWith('seed-');
+}
+
+function isDemoWasteLog(log) {
+  return /^wl-\d+$/.test(String(log?.id || ''));
+}
+
 export function useFreshTrack() {
   const [config, setConfig] = useState(() =>
     readStorage(STORAGE_KEYS.config, DEFAULT_CONFIG)
   );
 
+  const [dataSource, setDataSource] = useState(() => {
+    const initialCfg = readStorage(STORAGE_KEYS.config, DEFAULT_CONFIG);
+    if (initialCfg.mode === 'live') return 'live';
+    return readStorage(STORAGE_KEYS.dataSource, 'demo');
+  });
+
   const [inventory, setInventory] = useState(() => {
+    const initialCfg = readStorage(STORAGE_KEYS.config, DEFAULT_CONFIG);
+    const initialSource =
+      initialCfg.mode === 'live' ? 'live' : readStorage(STORAGE_KEYS.dataSource, 'demo');
+    if (initialCfg.mode === 'live' || initialSource === 'live') {
+      // Never hydrate demo/seed inventory into a live session; wait for live API sync
+      return [];
+    }
     const loaded = readStorage(STORAGE_KEYS.inventory, null);
     const initial =
       loaded && Array.isArray(loaded)
         ? loaded
-        : createSeedInventory(DEFAULT_CONFIG.ambientTempC);
+        : createSeedInventory(initialCfg.ambientTempC ?? DEFAULT_CONFIG.ambientTempC);
     // Re-score on boot so daysRemaining is always accurate for today's date
     return initial.map((item) => ({
       ...item,
-      scoring: scoreFoodBatch(item, config.ambientTempC),
+      scoring: scoreFoodBatch(item, initialCfg.ambientTempC ?? DEFAULT_CONFIG.ambientTempC),
     }));
   });
 
   const [wasteLogs, setWasteLogs] = useState(() => {
+    const initialCfg = readStorage(STORAGE_KEYS.config, DEFAULT_CONFIG);
+    const initialSource =
+      initialCfg.mode === 'live' ? 'live' : readStorage(STORAGE_KEYS.dataSource, 'demo');
+    if (initialCfg.mode === 'live' || initialSource === 'live') {
+      // Never hydrate demo waste logs into a live session
+      return [];
+    }
     const loaded = readStorage(STORAGE_KEYS.waste, null);
     return loaded && Array.isArray(loaded) ? loaded : createSeedWasteLogs();
   });
@@ -118,12 +149,14 @@ export function useFreshTrack() {
     readStorage(STORAGE_KEYS.alertsAck, [])
   );
 
+  const [liveAnalytics, setLiveAnalytics] = useState(null);
   const [events, setEvents] = useState([]);
   const [bridgeState, setBridgeState] = useState('simulator');
   const [bridgeMessage, setBridgeMessage] = useState('Built-in local pipeline active');
   const [lastCheckAt, setLastCheckAt] = useState(() => new Date().toISOString());
   const presetCursorRef = useRef(0);
   const previousAlertsRef = useRef(new Map());
+  const liveAutoSyncedRef = useRef(false);
 
   // Subscribe UI log to decoupled eventBus
   useEffect(() => {
@@ -133,22 +166,24 @@ export function useFreshTrack() {
     return unsub;
   }, []);
 
-  // Persist slices to localStorage
+  // Persist slices to localStorage (only persist demo slices when not in live mode)
   useEffect(() => {
+    if (config.mode === 'live' || dataSource === 'live') return;
     try {
       window.localStorage.setItem(STORAGE_KEYS.inventory, JSON.stringify(inventory));
     } catch {
       // ignore quota errors
     }
-  }, [inventory]);
+  }, [inventory, config.mode, dataSource]);
 
   useEffect(() => {
+    if (config.mode === 'live' || dataSource === 'live') return;
     try {
       window.localStorage.setItem(STORAGE_KEYS.waste, JSON.stringify(wasteLogs));
     } catch {
       // ignore quota errors
     }
-  }, [wasteLogs]);
+  }, [wasteLogs, config.mode, dataSource]);
 
   useEffect(() => {
     try {
@@ -165,6 +200,42 @@ export function useFreshTrack() {
       // ignore quota errors
     }
   }, [config]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.dataSource, JSON.stringify(dataSource));
+    } catch {
+      // ignore quota errors
+    }
+  }, [dataSource]);
+
+  const isLiveDb = config.mode === 'live' || dataSource === 'live';
+
+  const refreshMember2Analytics = useCallback(
+    async (nextInventory, nextWasteLogs) => {
+      if (!isLiveDb) return null;
+      const m2Payload = toMember2Payload(nextInventory, nextWasteLogs, config.ambientTempC, 5);
+      const summaryRes = await fetchMember2Summary(config.analyticsApiUrl, m2Payload);
+      if (summaryRes.ok && summaryRes.data?.summary) {
+        const snapshot = {
+          today: summaryRes.data.today,
+          summary: summaryRes.data.summary,
+          discarded_by_category: summaryRes.data.discarded_by_category || {},
+          fetchedAt: new Date().toISOString(),
+        };
+        setLiveAnalytics(snapshot);
+        eventBus.emit({
+          stage: 'C++',
+          type: 'scored',
+          summary: `Member 2 analytics refreshed — waste rate ${snapshot.summary.waste_rate_pct}% (${snapshot.summary.consumed_qty} kg consumed / ${snapshot.summary.discarded_qty} kg discarded)`,
+          payload: summaryRes.data,
+        });
+        return snapshot;
+      }
+      return null;
+    },
+    [config.ambientTempC, config.analyticsApiUrl, isLiveDb]
+  );
 
   const ackSet = useMemo(() => new Set(acknowledgedAlertIds), [acknowledgedAlertIds]);
 
@@ -243,15 +314,17 @@ export function useFreshTrack() {
         });
       }
 
-      if (config.mode === 'live' && source === 'manual') {
+      if (isLiveDb && source === 'manual') {
         const m1Payload = toMember1Payload(input, config.ambientTempC, FoodStatus.Active);
         void createMember1Batch(config.pythonApiUrl, m1Payload).then((res) => {
           if (res.ok && res.batchId != null) {
-            setInventory((prev) =>
-              prev.map((item) =>
+            setInventory((prev) => {
+              const updated = prev.map((item) =>
                 item.id === newBatch.id ? { ...item, member1BatchId: res.batchId } : item
-              )
-            );
+              );
+              void refreshMember2Analytics(updated, wasteLogs);
+              return updated;
+            });
             eventBus.emit({
               stage: 'Python',
               type: 'validation_ok',
@@ -267,12 +340,14 @@ export function useFreshTrack() {
             });
           }
         });
-        void postBatchToNodeRed(config.nodeRedHttpUrl, m1Payload);
+        if (config.mode === 'live') {
+          void postBatchToNodeRed(config.nodeRedHttpUrl, m1Payload);
+        }
       }
 
       return { ok: true, batch: newBatch };
     },
-    [config.ambientTempC, config.mode, config.nodeRedHttpUrl, config.pythonApiUrl]
+    [config.ambientTempC, config.mode, config.nodeRedHttpUrl, config.pythonApiUrl, isLiveDb, refreshMember2Analytics, wasteLogs]
   );
 
   // Connect WebSocket bridge when Live mode is enabled
@@ -318,18 +393,18 @@ export function useFreshTrack() {
       }
 
       const scoring = scoreFoodBatch(input, config.ambientTempC);
-      setInventory((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                ...input,
-                scoring,
-                updatedAt: new Date().toISOString(),
-              }
-            : item
-        )
+      const target = inventory.find((item) => item.id === id);
+      const nextInventory = inventory.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...input,
+              scoring,
+              updatedAt: new Date().toISOString(),
+            }
+          : item
       );
+      setInventory(nextInventory);
 
       eventBus.emit({
         stage: 'C++',
@@ -338,35 +413,68 @@ export function useFreshTrack() {
         payload: { id, riskScore: scoring.riskScore, action: scoring.action },
       });
 
-      if (config.mode === 'live') {
-        const target = inventory.find((item) => item.id === id);
-        if (target?.member1BatchId != null) {
-          const patchPayload = toMember1Payload(input, config.ambientTempC, target.status);
-          void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, patchPayload);
-        }
+      if (isLiveDb && target?.member1BatchId != null) {
+        const patchPayload = toMember1Payload(input, config.ambientTempC, target.status);
+        void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, patchPayload).then((res) => {
+          if (res.ok) {
+            eventBus.emit({
+              stage: 'Python',
+              type: 'validation_ok',
+              summary: `Updated batch_id #${target.member1BatchId} ("${input.name}") in SQLite`,
+              payload: patchPayload,
+            });
+            void refreshMember2Analytics(nextInventory, wasteLogs);
+          } else {
+            eventBus.emit({
+              stage: 'Python',
+              type: 'validation_error',
+              summary: `Failed to update batch_id #${target.member1BatchId} in SQLite: ${res.message}`,
+              payload: patchPayload,
+            });
+          }
+        });
       }
 
       return { ok: true };
     },
-    [config.ambientTempC, config.mode, config.pythonApiUrl, inventory]
+    [config.ambientTempC, config.pythonApiUrl, inventory, isLiveDb, refreshMember2Analytics, wasteLogs]
   );
 
   const deleteBatch = useCallback(
     (id) => {
       const target = inventory.find((item) => item.id === id);
+      const nextInventory = inventory.filter((item) => item.id !== id);
+      setInventory(nextInventory);
+
       if (target) {
         eventBus.emit({
           stage: 'Dashboard',
           type: 'alert_resolved',
           summary: `Removed ${target.batchCode} (${target.name}) from inventory`,
         });
-        if (config.mode === 'live' && target.member1BatchId != null) {
-          void deleteMember1Batch(config.pythonApiUrl, target.member1BatchId);
+        if (isLiveDb && target.member1BatchId != null) {
+          void deleteMember1Batch(config.pythonApiUrl, target.member1BatchId).then((res) => {
+            if (res.ok) {
+              eventBus.emit({
+                stage: 'Python',
+                type: 'validation_ok',
+                summary: `Deleted batch_id #${target.member1BatchId} from SQLite`,
+                payload: { batch_id: target.member1BatchId },
+              });
+              void refreshMember2Analytics(nextInventory, wasteLogs);
+            } else {
+              eventBus.emit({
+                stage: 'Python',
+                type: 'validation_error',
+                summary: `Failed to delete batch_id #${target.member1BatchId} from SQLite: ${res.message}`,
+                payload: { batch_id: target.member1BatchId },
+              });
+            }
+          });
         }
       }
-      setInventory((prev) => prev.filter((item) => item.id !== id));
     },
-    [config.mode, config.pythonApiUrl, inventory]
+    [config.pythonApiUrl, inventory, isLiveDb, refreshMember2Analytics, wasteLogs]
   );
 
   const resolveBatch = useCallback(
@@ -380,17 +488,19 @@ export function useFreshTrack() {
         Discarded: FoodStatus.Discarded,
       };
 
-      setInventory((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? { ...item, status: statusMap[outcome], updatedAt: new Date().toISOString() }
-            : item
-        )
+      const nextInventory = inventory.map((item) =>
+        item.id === id
+          ? { ...item, status: statusMap[outcome], updatedAt: new Date().toISOString() }
+          : item
       );
+      setInventory(nextInventory);
 
       const entry = {
-        id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: target.member1BatchId != null
+          ? `m1-log-${target.member1BatchId}`
+          : `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         batchId: target.id,
+        member1BatchId: target.member1BatchId,
         itemName: target.name,
         category: target.category,
         outcome,
@@ -400,13 +510,37 @@ export function useFreshTrack() {
         reason: outcome === 'Discarded' ? reason ?? WasteReason.Expired : undefined,
         recordedAt: new Date().toISOString(),
         notes,
+        source: target.member1BatchId != null ? 'api' : 'manual',
       };
 
-      setWasteLogs((prev) => [entry, ...prev]);
+      const nextWasteLogs = [
+        entry,
+        ...wasteLogs.filter((w) => w.id !== entry.id),
+      ];
+      setWasteLogs(nextWasteLogs);
 
-      if (config.mode === 'live' && target.member1BatchId != null) {
+      if (isLiveDb && target.member1BatchId != null) {
         const apiStatus = outcome === 'Discarded' ? 'Discarded' : 'Consumed';
-        void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, { status: apiStatus });
+        void updateMember1Batch(config.pythonApiUrl, target.member1BatchId, { status: apiStatus }).then(
+          (res) => {
+            if (res.ok) {
+              eventBus.emit({
+                stage: 'Python',
+                type: 'validation_ok',
+                summary: `Updated batch_id #${target.member1BatchId} status → ${apiStatus} in SQLite`,
+                payload: { batch_id: target.member1BatchId, status: apiStatus },
+              });
+              void refreshMember2Analytics(nextInventory, nextWasteLogs);
+            } else {
+              eventBus.emit({
+                stage: 'Python',
+                type: 'validation_error',
+                summary: `Failed to update batch_id #${target.member1BatchId} status: ${res.message}`,
+                payload: { batch_id: target.member1BatchId, status: apiStatus },
+              });
+            }
+          }
+        );
       }
 
       eventBus.emit({
@@ -416,7 +550,7 @@ export function useFreshTrack() {
         payload: { batchCode: target.batchCode, outcome, value: target.estimatedValue },
       });
     },
-    [config.mode, config.pythonApiUrl, inventory]
+    [config.pythonApiUrl, inventory, isLiveDb, refreshMember2Analytics, wasteLogs]
   );
 
   const logManualWaste = useCallback((entry) => {
@@ -482,6 +616,13 @@ export function useFreshTrack() {
   }, [config.ambientTempC]);
 
   const simulateNodeRedBatch = useCallback(() => {
+    if (isLiveDb) {
+      return {
+        ok: false,
+        blocked: true,
+        message: 'Simulated batches are disabled in live mode.',
+      };
+    }
     const preset =
       SIMULATED_NODE_RED_PRESETS[presetCursorRef.current % SIMULATED_NODE_RED_PRESETS.length];
     presetCursorRef.current += 1;
@@ -500,7 +641,7 @@ export function useFreshTrack() {
       },
       'nodered'
     );
-  }, [addBatch]);
+  }, [addBatch, isLiveDb]);
 
   const acknowledgeAlert = useCallback((alertId) => {
     setAcknowledgedAlertIds((prev) => (prev.includes(alertId) ? prev : [...prev, alertId]));
@@ -522,22 +663,54 @@ export function useFreshTrack() {
     });
   }, [alerts]);
 
-  const updateConfig = useCallback((patch) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateConfig = useCallback(
+    (patch) => {
+      if (patch.mode === 'live' && config.mode !== 'live') {
+        // Strictly clear all demo/local records when entering a live session
+        liveAutoSyncedRef.current = false;
+        setInventory((prev) => prev.filter((item) => !isDemoInventoryItem(item) && item.member1BatchId != null));
+        setWasteLogs((prev) => prev.filter((log) => !isDemoWasteLog(log) && log.source === 'api'));
+        setAcknowledgedAlertIds([]);
+        setLiveAnalytics(null);
+        setDataSource('live');
+        eventBus.emit({
+          stage: 'Dashboard',
+          type: 'bridge_status',
+          summary: 'Entered live session — cleared demo data and waiting for live backend sync',
+        });
+      } else if (patch.mode === 'simulator' && config.mode === 'live') {
+        liveAutoSyncedRef.current = false;
+        setDataSource('demo');
+        setLiveAnalytics(null);
+        setInventory(createSeedInventory(patch.ambientTempC ?? config.ambientTempC));
+        setWasteLogs(createSeedWasteLogs());
+        setAcknowledgedAlertIds([]);
+        eventBus.emit({
+          stage: 'Dashboard',
+          type: 'scheduled_check',
+          summary: 'Switched back to Demo Pipeline — demo dataset loaded',
+        });
+      }
+      setConfig((prev) => ({ ...prev, ...patch }));
+    },
+    [config.ambientTempC, config.mode]
+  );
 
   const resetDemoData = useCallback(() => {
+    if (config.mode === 'live') return;
     const fresh = createSeedInventory(config.ambientTempC);
     setInventory(fresh);
     setWasteLogs(createSeedWasteLogs());
     setAcknowledgedAlertIds([]);
+    setDataSource('demo');
+    setLiveAnalytics(null);
     setLastCheckAt(new Date().toISOString());
     eventBus.emit({
       stage: 'Dashboard',
       type: 'scheduled_check',
       summary: 'Demo inventory and waste history restored to defaults',
     });
-  }, [config.ambientTempC]);
+  }, [config.ambientTempC, config.mode]);
 
   // Scheduled Node-RED timer simulation
   useEffect(() => {
@@ -559,11 +732,18 @@ export function useFreshTrack() {
   );
 
   const syncWithLiveApis = useCallback(async () => {
+    liveAutoSyncedRef.current = true;
     setBridgeState('connecting');
     setBridgeMessage(`Syncing with Member 1 (${config.pythonApiUrl})...`);
 
     const m1Res = await fetchMember1Batches(config.pythonApiUrl);
     if (!m1Res.ok) {
+      // Never show demo data when a live sync fails
+      if (isLiveDb) {
+        setInventory([]);
+        setWasteLogs([]);
+        setLiveAnalytics(null);
+      }
       setBridgeState('error');
       setBridgeMessage(`Member 1 unreachable: ${m1Res.message}`);
       eventBus.emit({
@@ -576,15 +756,39 @@ export function useFreshTrack() {
     }
 
     const syncedItems = m1Res.data.map((row) => fromMember1Batch(row, config.ambientTempC));
+    const liveWasteLogs = buildWasteLogsFromMember1(syncedItems);
+    setDataSource('live');
+    setWasteLogs(liveWasteLogs);
+
     eventBus.emit({
       stage: 'Python',
       type: 'batch_received',
-      summary: `Fetched ${syncedItems.length} batch${syncedItems.length === 1 ? '' : 'es'} from Member 1 Flask SQLite`,
+      summary: `Fetched ${syncedItems.length} batch${syncedItems.length === 1 ? '' : 'es'} from Member 1 Flask SQLite (${liveWasteLogs.length} resolved waste/consumed)`,
       payload: m1Res.data,
     });
 
-    const m2Payload = toMember2Payload(syncedItems, wasteLogs, config.ambientTempC, 5);
-    const m2Res = await scoreWithMember2(config.analyticsApiUrl, m2Payload);
+    const m2Payload = toMember2Payload(syncedItems, liveWasteLogs, config.ambientTempC, 5);
+    const [m2Res, m2SummaryRes] = await Promise.all([
+      scoreWithMember2(config.analyticsApiUrl, m2Payload),
+      fetchMember2Summary(config.analyticsApiUrl, m2Payload),
+    ]);
+
+    if (m2SummaryRes.ok && m2SummaryRes.data?.summary) {
+      setLiveAnalytics({
+        today: m2SummaryRes.data.today,
+        summary: m2SummaryRes.data.summary,
+        discarded_by_category: m2SummaryRes.data.discarded_by_category || {},
+        fetchedAt: new Date().toISOString(),
+      });
+      eventBus.emit({
+        stage: 'C++',
+        type: 'scored',
+        summary: `Member 2 /api/analytics/summary returned waste rate ${m2SummaryRes.data.summary.waste_rate_pct}%`,
+        payload: m2SummaryRes.data,
+      });
+    } else {
+      setLiveAnalytics(null);
+    }
 
     if (m2Res.ok && Array.isArray(m2Res.data?.recommendations)) {
       const recMap = new Map(
@@ -599,6 +803,7 @@ export function useFreshTrack() {
         const action = mapDispositionToAction(rec.disposition, hours, daysRemaining);
         return {
           ...item,
+          hoursToExpiry: hours,
           scoring: {
             ...item.scoring,
             daysRemaining,
@@ -616,14 +821,22 @@ export function useFreshTrack() {
       setInventory(scoredItems);
       setLastCheckAt(new Date().toISOString());
       setBridgeState('connected');
-      setBridgeMessage(`Synced ${scoredItems.length} batches via Member 1 + Member 2 C++ API`);
+      setBridgeMessage(
+        `Synced ${scoredItems.length} batches (${liveWasteLogs.length} resolved) via Member 1 + Member 2 C++ API`
+      );
       eventBus.emit({
         stage: 'C++',
         type: 'scored',
         summary: `Member 2 scored ${m2Res.data.recommendations.length} active batch(es) via /api/expiry/score`,
         payload: m2Res.data,
       });
-      return { ok: true, count: scoredItems.length, scored: true };
+      return {
+        ok: true,
+        count: scoredItems.length,
+        wasteCount: liveWasteLogs.length,
+        scored: true,
+        analyticsSynced: m2SummaryRes.ok,
+      };
     }
 
     // Member 2 unreachable/CORS — still display Member 1 data scored by JS mirror
@@ -631,7 +844,7 @@ export function useFreshTrack() {
     setLastCheckAt(new Date().toISOString());
     setBridgeState('connected');
     setBridgeMessage(
-      `Loaded ${syncedItems.length} batches from Member 1 (Member 2 offline — using JS mirror)`
+      `Loaded ${syncedItems.length} batches (${liveWasteLogs.length} resolved) from Member 1 (Member 2 offline — using JS mirror)`
     );
     eventBus.emit({
       stage: 'C++',
@@ -639,8 +852,25 @@ export function useFreshTrack() {
       summary: `Member 2 /api/expiry/score unreachable (${m2Res.message}); used local OOP mirror`,
       payload: { url: `${config.analyticsApiUrl}/api/expiry/score` },
     });
-    return { ok: true, count: syncedItems.length, scored: false };
-  }, [config.ambientTempC, config.analyticsApiUrl, config.pythonApiUrl, wasteLogs]);
+    return {
+      ok: true,
+      count: syncedItems.length,
+      wasteCount: liveWasteLogs.length,
+      scored: false,
+      analyticsSynced: false,
+    };
+  }, [config.ambientTempC, config.analyticsApiUrl, config.pythonApiUrl, isLiveDb]);
+
+  // Auto-sync real backend data whenever entering or booting into a live session
+  useEffect(() => {
+    if (!isLiveDb) {
+      liveAutoSyncedRef.current = false;
+      return;
+    }
+    if (liveAutoSyncedRef.current) return;
+    liveAutoSyncedRef.current = true;
+    void syncWithLiveApis();
+  }, [isLiveDb, syncWithLiveApis]);
 
   return {
     inventory,
@@ -650,6 +880,9 @@ export function useFreshTrack() {
     unreadAlertCount,
     events,
     config,
+    dataSource,
+    isLiveSession: isLiveDb,
+    liveAnalytics,
     bridgeState,
     bridgeMessage,
     lastCheckAt,

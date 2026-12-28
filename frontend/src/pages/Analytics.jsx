@@ -25,8 +25,15 @@ const REASON_COLORS = {
 
 const RISK_BUCKET_COLORS = ['#7c3aed', '#8b5cf6', '#0284c7', '#d97706', '#dc2626'];
 
-export function AnalyticsView({ activeItems, wasteLogs, currency }) {
+export function AnalyticsView({
+  activeItems,
+  wasteLogs,
+  currency,
+  dataSource = 'demo',
+  liveAnalytics = null,
+}) {
   const [metric, setMetric] = useState('value');
+  const cppSummary = liveAnalytics?.summary || null;
 
   const kpis = useMemo(() => {
     const discarded = wasteLogs.filter((l) => l.outcome === 'Discarded');
@@ -38,7 +45,11 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
       activeItems.length > 0
         ? activeItems.reduce((s, i) => s + i.scoring.riskScore, 0) / activeItems.length
         : 0;
-    const diversionRate = totalVal > 0 ? (savedVal / totalVal) * 100 : 100;
+    const diversionRate = cppSummary
+      ? Math.max(0, 100 - Number(cppSummary.waste_rate_pct ?? 0))
+      : totalVal > 0
+      ? (savedVal / totalVal) * 100
+      : 100;
 
     return {
       savedVal,
@@ -47,7 +58,7 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
       avgRisk,
       totalEntries: wasteLogs.length,
     };
-  }, [activeItems, wasteLogs]);
+  }, [activeItems, cppSummary, wasteLogs]);
 
   // 4-week stacked outcome breakdown
   const weeklyData = useMemo(() => {
@@ -95,8 +106,15 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
     return categories;
   }, [wasteLogs, metric]);
 
-  // Waste reasons donut
+  // Waste reasons donut (or Member 2 discarded_by_category when C++ summary is live)
   const reasonData = useMemo(() => {
+    if (cppSummary && liveAnalytics?.discarded_by_category) {
+      const entries = Object.entries(liveAnalytics.discarded_by_category)
+        .filter(([, val]) => Number(val) > 0)
+        .map(([name, val]) => ({ name, value: Number(val) }))
+        .sort((a, b) => b.value - a.value);
+      if (entries.length > 0) return entries;
+    }
     const totals = new Map();
     for (const log of wasteLogs) {
       if (log.outcome !== 'Discarded') continue;
@@ -107,7 +125,7 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
     return Array.from(totals.entries())
       .map(([name, val]) => ({ name, value: val }))
       .sort((a, b) => b.value - a.value);
-  }, [wasteLogs, metric]);
+  }, [cppSummary, liveAnalytics, wasteLogs, metric]);
 
   // Risk distribution histogram (active inventory)
   const riskBuckets = useMemo(() => {
@@ -141,7 +159,11 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
         <div>
           <h2 className="page-title">Waste &amp; Consumption Analytics</h2>
           <p className="page-subtitle">
-            Track food diversion performance, category hotspots, and live risk distributions.
+            {cppSummary
+              ? `Live Member 2 C++ results (/api/analytics/summary) · Waste rate ${cppSummary.waste_rate_pct}% · ${cppSummary.total_items} active items`
+              : dataSource === 'live'
+              ? 'Showing live Member 1 database records (Member 2 /api/analytics/summary offline — local calculation).'
+              : 'Track food diversion performance, category hotspots, and risk distributions (demo mode).'}
           </p>
         </div>
 
@@ -164,33 +186,53 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
       {/* Summary KPI Row */}
       <div className="summary-strip-4">
         <div className="summary-cell">
-          <p className="summary-cell-label">Waste diversion rate</p>
+          <p className="summary-cell-label">
+            {cppSummary ? 'C++ diversion rate' : 'Waste diversion rate'}
+          </p>
           <p className="summary-cell-value text-violet">
             {kpis.diversionRate.toFixed(1)}%
           </p>
-          <p className="summary-cell-meta">Consumed + donated share</p>
-        </div>
-        <div className="summary-cell">
-          <p className="summary-cell-label">Total value saved</p>
-          <p className="summary-cell-value">
-            {formatCurrency(kpis.savedVal, currency)}
+          <p className="summary-cell-meta">
+            {cppSummary
+              ? `C++ waste rate: ${cppSummary.waste_rate_pct}%`
+              : 'Consumed + donated share'}
           </p>
-          <p className="summary-cell-meta">Kept out of landfill</p>
         </div>
         <div className="summary-cell">
-          <p className="summary-cell-label">Total value wasted</p>
+          <p className="summary-cell-label">
+            {cppSummary ? 'Consumed qty (C++)' : 'Total value saved'}
+          </p>
+          <p className="summary-cell-value">
+            {cppSummary
+              ? `${Number(cppSummary.consumed_qty).toFixed(2)} kg`
+              : formatCurrency(kpis.savedVal, currency)}
+          </p>
+          <p className="summary-cell-meta">
+            {cppSummary
+              ? `Est. ${formatCurrency(kpis.savedVal, currency)} saved`
+              : 'Kept out of landfill'}
+          </p>
+        </div>
+        <div className="summary-cell">
+          <p className="summary-cell-label">
+            {cppSummary ? 'Discarded qty (C++)' : 'Total value wasted'}
+          </p>
           <p className="summary-cell-value text-red">
-            {formatCurrency(kpis.discardedVal, currency)}
+            {cppSummary
+              ? `${Number(cppSummary.discarded_qty).toFixed(2)} kg`
+              : formatCurrency(kpis.discardedVal, currency)}
           </p>
           <p className="summary-cell-meta font-mono tabular-nums">
-            {kpis.totalEntries} total logged events
+            {kpis.totalEntries} {dataSource === 'live' ? 'live DB' : 'logged'} events
           </p>
         </div>
         <div className="summary-cell">
           <p className="summary-cell-label">Avg. active risk score</p>
           <p className="summary-cell-value">{kpis.avgRisk.toFixed(0)}/100</p>
           <p className="summary-cell-meta font-mono tabular-nums">
-            Across {activeItems.length} active batches
+            {cppSummary
+              ? `${cppSummary.expired} exp · ${cppSummary.expiring_soon} soon · ${cppSummary.fresh} fresh`
+              : `Across ${activeItems.length} active batches`}
           </p>
         </div>
       </div>
@@ -248,59 +290,95 @@ export function AnalyticsView({ activeItems, wasteLogs, currency }) {
         </section>
 
         <section className="card card-padded col-span-5">
-          <div className="chart-head">
-            <h3 className="card-title">Waste Reasons Breakdown</h3>
-            <p className="card-subtitle">Root causes behind discarded food records</p>
-          </div>
-          {reasonData.length === 0 ? (
-            <div className="chart-empty">No discarded items recorded yet.</div>
-          ) : (
-            <div className="donut-wrap">
-              <ResponsiveContainer width="100%" height={220}>
-                <PieChart>
-                  <Pie
-                    data={reasonData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={56}
-                    outerRadius={86}
-                    paddingAngle={2}
-                  >
-                    {reasonData.map((entry) => (
-                      <Cell key={entry.name} fill={REASON_COLORS[entry.name] || '#64748b'} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: 8,
-                      border: '1px solid #e2e8f0',
-                      fontSize: 12,
-                    }}
-                    formatter={(v) => [formatTooltip(v), '']}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="donut-legend-grid">
-                {reasonData.map((entry) => (
-                  <div key={entry.name} className="donut-legend-row">
-                    <span className="donut-legend-label">
-                      <span
-                        className="legend-swatch"
-                        style={{ backgroundColor: REASON_COLORS[entry.name] || '#64748b' }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{entry.name}</span>
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-500 shrink-0">
-                      {metric === 'value' ? formatCurrency(entry.value, currency) : entry.value}
-                    </span>
+          {(() => {
+            const usingCppCategories = Boolean(
+              cppSummary &&
+                liveAnalytics?.discarded_by_category &&
+                Object.values(liveAnalytics.discarded_by_category).some((val) => Number(val) > 0)
+            );
+            const fmtDonut = (v) => {
+              const raw = Array.isArray(v) ? v[0] : v;
+              const num = Number(raw ?? 0);
+              return usingCppCategories ? `${num.toFixed(2)} kg` : formatTooltip(num);
+            };
+            return (
+              <>
+                <div className="chart-head">
+                  <h3 className="card-title">
+                    {usingCppCategories ? 'Discarded by Category (C++)' : 'Waste Reasons Breakdown'}
+                  </h3>
+                  <p className="card-subtitle">
+                    {usingCppCategories
+                      ? 'Quantities computed by Member 2 /api/analytics/summary'
+                      : 'Root causes behind discarded food records'}
+                  </p>
+                </div>
+                {reasonData.length === 0 ? (
+                  <div className="chart-empty">No discarded items recorded yet.</div>
+                ) : (
+                  <div className="donut-wrap">
+                    <ResponsiveContainer width="100%" height={220}>
+                      <PieChart>
+                        <Pie
+                          data={reasonData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={56}
+                          outerRadius={86}
+                          paddingAngle={2}
+                        >
+                          {reasonData.map((entry, idx) => (
+                            <Cell
+                              key={entry.name}
+                              fill={
+                                REASON_COLORS[entry.name] ||
+                                RISK_BUCKET_COLORS[idx % RISK_BUCKET_COLORS.length]
+                              }
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: 8,
+                            border: '1px solid #e2e8f0',
+                            fontSize: 12,
+                          }}
+                          formatter={(v) => [fmtDonut(v), '']}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="donut-legend-grid">
+                      {reasonData.map((entry, idx) => (
+                        <div key={entry.name} className="donut-legend-row">
+                          <span className="donut-legend-label">
+                            <span
+                              className="legend-swatch"
+                              style={{
+                                backgroundColor:
+                                  REASON_COLORS[entry.name] ||
+                                  RISK_BUCKET_COLORS[idx % RISK_BUCKET_COLORS.length],
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{entry.name}</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500 shrink-0">
+                            {usingCppCategories
+                              ? `${entry.value.toFixed(2)} kg`
+                              : metric === 'value'
+                              ? formatCurrency(entry.value, currency)
+                              : entry.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                )}
+              </>
+            );
+          })()}
         </section>
       </div>
 

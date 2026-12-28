@@ -80,6 +80,8 @@ export default function App() {
       showToast(
         `Node-RED injected "${res.batch.name}" → ${res.batch.scoring.actionLabel}`
       );
+    } else if (res.blocked) {
+      showToast(res.message);
     }
   };
 
@@ -118,6 +120,7 @@ export default function App() {
           onOpenMobile={() => setMobileMenuOpen(true)}
           onAddItem={handleOpenAdd}
           onSimulateBatch={handleSimulateBatch}
+          isLiveSession={ft.isLiveSession}
         />
 
         <main className="app-main">
@@ -128,6 +131,7 @@ export default function App() {
               events={ft.events}
               config={ft.config}
               lastCheckAt={ft.lastCheckAt}
+              isLiveSession={ft.isLiveSession}
               onNavigate={setActiveSection}
               onResolveRequest={handleResolveRequest}
               onRunExpiryCheck={handleRunExpiryCheck}
@@ -168,6 +172,7 @@ export default function App() {
             <WasteTrackerView
               wasteLogs={ft.wasteLogs}
               currency={ft.config.currency}
+              dataSource={ft.dataSource}
               onLogManual={(entry) => {
                 ft.logManualWaste(entry);
                 showToast(`Logged ${entry.outcome.toLowerCase()} entry`);
@@ -184,6 +189,8 @@ export default function App() {
               activeItems={ft.activeItems}
               wasteLogs={ft.wasteLogs}
               currency={ft.config.currency}
+              dataSource={ft.dataSource}
+              liveAnalytics={ft.liveAnalytics}
             />
           )}
 
@@ -195,6 +202,7 @@ export default function App() {
               events={ft.events}
               activeItems={ft.activeItems}
               alertsCount={ft.alerts.length}
+              isLiveSession={ft.isLiveSession}
               onUpdateConfig={ft.updateConfig}
               onSetAmbientTemp={ft.setAmbientTemp}
               onSimulateBatch={handleSimulateBatch}
@@ -204,8 +212,8 @@ export default function App() {
                 if (res.ok) {
                   showToast(
                     res.scored
-                      ? `Synced ${res.count} batches from Member 1 + Member 2`
-                      : `Loaded ${res.count} batches from Member 1 (local scorer)`
+                      ? `Synced ${res.count} batches (${res.wasteCount ?? 0} resolved) from Member 1 + Member 2`
+                      : `Loaded ${res.count} batches (${res.wasteCount ?? 0} resolved) from Member 1 (local scorer)`
                   );
                 } else {
                   showToast(`Sync failed: ${res.message}`);

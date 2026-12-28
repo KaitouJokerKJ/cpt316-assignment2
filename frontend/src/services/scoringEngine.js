@@ -213,21 +213,44 @@ export function fromMember1Batch(row, fallbackTempC = 4) {
   };
 }
 
+/** Convert Member 1 Consumed/Discarded database rows into WasteTracker entries */
+export function buildWasteLogsFromMember1(items) {
+  return items
+    .filter((item) => item.status === FoodStatus.Consumed || item.status === FoodStatus.Discarded)
+    .map((item) => ({
+      id: `m1-log-${item.member1BatchId ?? item.id}`,
+      batchId: item.id,
+      member1BatchId: item.member1BatchId,
+      itemName: item.name,
+      category: item.category,
+      outcome: item.status === FoodStatus.Discarded ? 'Discarded' : 'Consumed',
+      quantity: item.quantity,
+      unit: item.unit,
+      estimatedValue: item.estimatedValue,
+      reason: item.status === FoodStatus.Discarded ? 'Expired' : undefined,
+      recordedAt: item.updatedAt || item.createdAt || new Date().toISOString(),
+      notes: `Synced from Member 1 SQLite (batch_id #${item.member1BatchId ?? '—'})`,
+      source: 'api',
+    }));
+}
+
 /**
  * Translate FreshTrack inventory + waste events into Member 2 /api/expiry/score
- * request payload (mirrors Member 3's Node-RED "Translate Schema" node).
+ * and /api/analytics/summary request payload (mirrors Member 3's Node-RED node).
+ * Uses local calendar date (YYYY-MM-DD) so UTC+8 timezones never shift days_left.
  */
 export function toMember2Payload(items, wasteLogs = [], defaultTempC = 4, topN = 5) {
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = toDateInputString(now);
 
   const mappedItems = items
     .filter((item) => item.status === FoodStatus.Active)
     .map((item, idx) => {
       const hours = Number(computeHoursToExpiry(item.expiryDate, item.hoursToExpiry).toFixed(1));
+      const daysOffset = Math.floor(hours / 24);
       const expiryDate = item.expiryDate
         ? item.expiryDate
-        : new Date(now.getTime() + hours * 3600 * 1000).toISOString().slice(0, 10);
+        : addDaysFromToday(daysOffset);
       const numericId = item.member1BatchId ?? idx + 1;
 
       return {

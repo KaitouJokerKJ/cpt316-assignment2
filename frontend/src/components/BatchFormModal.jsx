@@ -60,16 +60,19 @@ export function BatchFormModal({
 
   const previewScoring = useMemo(() => {
     if (!form.expiryDate) return null;
+    const expiryUnchanged = editingBatch && editingBatch.expiryDate === form.expiryDate;
     return scoreFoodBatch(
       {
         name: form.name || 'Preview item',
         category: form.category,
         storageZone: form.storageZone,
         expiryDate: form.expiryDate,
+        hoursToExpiry: expiryUnchanged ? editingBatch.hoursToExpiry : undefined,
+        ambientTempC: expiryUnchanged ? editingBatch.ambientTempC : undefined,
       },
       ambientTempC
     );
-  }, [form.name, form.category, form.storageZone, form.expiryDate, ambientTempC]);
+  }, [form.name, form.category, form.storageZone, form.expiryDate, ambientTempC, editingBatch]);
 
   if (!open) return null;
 
@@ -80,8 +83,16 @@ export function BatchFormModal({
       setErrors(check.errors);
       return;
     }
+    const expiryUnchanged = editingBatch && editingBatch.expiryDate === form.expiryDate;
     const result = onSave(
-      { ...form, name: form.name.trim(), unit: form.unit.trim(), notes: form.notes?.trim() },
+      {
+        ...form,
+        name: form.name.trim(),
+        unit: form.unit.trim(),
+        notes: form.notes?.trim(),
+        hoursToExpiry: expiryUnchanged ? editingBatch.hoursToExpiry : undefined,
+        ambientTempC: expiryUnchanged ? editingBatch.ambientTempC : undefined,
+      },
       editingBatch?.id
     );
     if (!result.ok && result.errors) {

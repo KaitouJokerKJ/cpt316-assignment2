@@ -34,6 +34,7 @@ export function DashboardView({
   events,
   config,
   lastCheckAt,
+  isLiveSession = false,
   onNavigate,
   onResolveRequest,
   onRunExpiryCheck,
@@ -116,7 +117,7 @@ export function DashboardView({
             Inventory &amp; Expiry Overview
           </h2>
           <p className="page-subtitle">
-            Live risk priorities scored at {config.ambientTempC.toFixed(1)}°C · Last check{' '}
+            {isLiveSession ? 'Live session (real backend data only)' : 'Demo mode'} · Risk priorities scored at {config.ambientTempC.toFixed(1)}°C · Last check{' '}
             <span className="header-meta-mono">{formatTime(lastCheckAt)}</span>
           </p>
         </div>
@@ -194,13 +195,23 @@ export function DashboardView({
 
           {priorityQueue.length === 0 ? (
             <div className="empty-state">
-              <p className="empty-state-title">Your storage is empty</p>
-              <p className="empty-state-text">
-                Add a food batch or inject a simulated Node-RED event to see priority recommendations.
+              <p className="empty-state-title">
+                {isLiveSession ? 'No live batches loaded' : 'Your storage is empty'}
               </p>
-              <button onClick={onSimulateBatch} className="btn btn-primary mt-4">
-                Simulate Batch
-              </button>
+              <p className="empty-state-text">
+                {isLiveSession
+                  ? 'Make sure Member 1 (:5000) is running, then click Sync Live APIs in Live Pipeline or add a new item.'
+                  : 'Add a food batch or inject a simulated Node-RED event to see priority recommendations.'}
+              </p>
+              {isLiveSession ? (
+                <button onClick={() => onNavigate('pipeline')} className="btn btn-primary mt-4">
+                  Open Live Pipeline
+                </button>
+              ) : (
+                <button onClick={onSimulateBatch} className="btn btn-primary mt-4">
+                  Simulate Batch
+                </button>
+              )}
             </div>
           ) : (
             <div className="table-scroll">
@@ -388,11 +399,23 @@ export function DashboardView({
 
         {events.length === 0 ? (
           <div className="pad-empty-event">
-            No events recorded in this session yet. Click{' '}
-            <button onClick={onSimulateBatch} className="inline-link-btn">
-              Simulate Batch
-            </button>{' '}
-            or add an item to watch the event-bound pipeline fire.
+            {isLiveSession ? (
+              <>
+                No live events recorded yet. Click{' '}
+                <button onClick={() => onNavigate('pipeline')} className="inline-link-btn">
+                  Open pipeline
+                </button>{' '}
+                to sync live APIs or add a real item.
+              </>
+            ) : (
+              <>
+                No events recorded in this session yet. Click{' '}
+                <button onClick={onSimulateBatch} className="inline-link-btn">
+                  Simulate Batch
+                </button>{' '}
+                or add an item to watch the event-bound pipeline fire.
+              </>
+            )}
           </div>
         ) : (
           <ul className="divider-list">

@@ -29,6 +29,7 @@ export function PipelineView({
   events,
   activeItems,
   alertsCount,
+  isLiveSession = false,
   onUpdateConfig,
   onSetAmbientTemp,
   onSimulateBatch,
@@ -185,10 +186,12 @@ export function PipelineView({
               <span>Sync Live APIs</span>
             </button>
           )}
-          <button onClick={onSimulateBatch} className="btn btn-primary">
-            <Zap className="icon-sm" />
-            <span>Simulate Batch</span>
-          </button>
+          {!isLiveSession && (
+            <button onClick={onSimulateBatch} className="btn btn-primary">
+              <Zap className="icon-sm" />
+              <span>Simulate Batch</span>
+            </button>
+          )}
           <button onClick={onRunExpiryCheck} className="btn btn-secondary">
             <RefreshCw className="icon-sm" />
             <span>Trigger Check</span>
@@ -326,10 +329,12 @@ export function PipelineView({
                 </select>
               </label>
 
-              <button onClick={onResetDemoData} className="btn-reset-link">
-                <RotateCcw className="icon-sm" />
-                <span>Reset Demo Data</span>
-              </button>
+              {!isLiveSession && (
+                <button onClick={onResetDemoData} className="btn-reset-link">
+                  <RotateCcw className="icon-sm" />
+                  <span>Reset Demo Data</span>
+                </button>
+              )}
             </div>
           </div>
         </section>

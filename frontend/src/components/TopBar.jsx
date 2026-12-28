@@ -14,6 +14,7 @@ export function TopBar({
   onOpenMobile,
   onAddItem,
   onSimulateBatch,
+  isLiveSession = false,
 }) {
   return (
     <header className="topbar">
@@ -33,14 +34,16 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
-        <button
-          onClick={onSimulateBatch}
-          className="topbar-simulate-btn"
-          title="Inject a simulated batch through Node-RED → Python → C++"
-        >
-          <Zap className="icon-sm text-amber-badge" />
-          <span>Simulate Batch</span>
-        </button>
+        {!isLiveSession && (
+          <button
+            onClick={onSimulateBatch}
+            className="topbar-simulate-btn"
+            title="Inject a simulated batch through Node-RED → Python → C++"
+          >
+            <Zap className="icon-sm text-amber-badge" />
+            <span>Simulate Batch</span>
+          </button>
+        )}
         <button onClick={onAddItem} className="topbar-add-btn">
           <Plus className="icon-md" />
           <span>Add Item</span>

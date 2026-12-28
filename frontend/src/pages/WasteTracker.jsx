@@ -8,6 +8,7 @@ import { formatShortDate } from '../components/semanticStyles.js';
 export function WasteTrackerView({
   wasteLogs,
   currency,
+  dataSource = 'demo',
   onLogManual,
   onDeleteLog,
 }) {
@@ -90,7 +91,9 @@ export function WasteTrackerView({
         <div>
           <h2 className="page-title">Waste Tracker</h2>
           <p className="page-subtitle">
-            Historical ledger of consumed, donated, and discarded food batches.
+            {dataSource === 'live'
+              ? 'Showing live consumed and discarded records synced from Member 1 database.'
+              : 'Historical ledger of consumed, donated, and discarded food batches (demo mode).'}
           </p>
         </div>
 
