@@ -183,7 +183,7 @@ public:
         this->days_left = days_left;
 
         if (hours_to_expiry < 0 || days_left < 0) status = "expired";
-        else if (hours_to_expiry <= 72 || days_left <= 3) status = "expiring_soon";
+        else if (hours_to_expiry <= 72) status = "expiring_soon";
         else status = "fresh";
     }
 
