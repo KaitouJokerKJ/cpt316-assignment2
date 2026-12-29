@@ -18,7 +18,7 @@
                     "v": 4,
                     "tabs": [],
                     "primary": {
-                        "width": 300,
+                        "width": 0,
                         "top": {
                             "tabs": [
                                 "info",
@@ -27,15 +27,14 @@
                                 "context"
                             ],
                             "height": 165.979334,
-                            "hidden": false,
+                            "hidden": true,
                             "active": "info"
                         },
                         "bottom": {
                             "tabs": [
                                 "debug"
                             ],
-                            "hidden": false,
-                            "active": "debug"
+                            "hidden": true
                         }
                     },
                     "secondary": {
@@ -44,7 +43,7 @@
                             "tabs": [
                                 "explorer"
                             ],
-                            "height": 303.989334,
+                            "height": 305.302334,
                             "hidden": false,
                             "active": "explorer"
                         },
@@ -52,8 +51,7 @@
                             "tabs": [
                                 "palette"
                             ],
-                            "hidden": false,
-                            "active": "palette"
+                            "hidden": true
                         }
                     }
                 }
@@ -69,8 +67,9 @@
             }
         },
         "debug": {
-            "filter": "filterSelected",
+            "filter": "filterAll",
             "filteredNodes": []
-        }
+        },
+        "menu-menu-item-right-sidebar": false
     }
 }

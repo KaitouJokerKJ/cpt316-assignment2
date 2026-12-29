@@ -1,8 +1,22 @@
 [
     {
+        "id": "223fb8a0ef5ed7e3",
+        "type": "tab",
+        "label": "Flow 1",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "dd93efa4ec9e3067",
+        "type": "websocket-listener",
+        "path": "/ws/freshtrack",
+        "wholemsg": "false"
+    },
+    {
         "id": "d6ab8537ac42e469",
         "type": "inject",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "",
         "props": [
             {
@@ -36,7 +50,7 @@
     {
         "id": "08010f5bb553e5b0",
         "type": "http request",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Fetch Batches",
         "method": "GET",
         "ret": "obj",
@@ -60,7 +74,7 @@
     {
         "id": "a07ced2cbd5b06ad",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Translate Schema",
         "func": "if (msg.statusCode !== 200) {\n    node.warn(`Fetch Batches failed with HTTP ${msg.statusCode}`);\n    return null;\n}\n\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\n\nconst rawBatches = Array.isArray(msg.payload)\n    ? msg.payload\n    : (msg.payload && Array.isArray(msg.payload.batches) ? msg.payload.batches : []);\n\nif (rawBatches.length === 0) {\n    node.warn(\"No batches returned from :5000 — skipping expiry scoring.\");\n    msg._rawBatches = [];\n    msg.skipScoring = true;\n    msg.payload = {\n        today,\n        items: [],\n        events: [],\n        top_n: 5\n    };\n    return msg;\n}\n\nmsg.skipScoring = false;\nmsg._rawBatches = rawBatches;\n\nconst items = rawBatches.map(item => {\n    const hours = Number(item.hours_to_expiry ?? 0);\n    const expiryDate = item.expiry_date\n        ? item.expiry_date\n        : new Date(now.getTime() + hours * 3600 * 1000).toISOString().slice(0, 10);\n\n    const status = item.status ? String(item.status).toLowerCase() : \"\";\n\n    return {\n        id: item.batch_id,\n        name: item.item_name,\n        category: item.category || \"general\",\n        quantity: item.weight_kg,\n        hours_to_expiry: hours,\n        expiry_date: expiryDate,\n        status,\n        discarded_count: status === \"discarded\" ? 1 : 0\n    };\n});\n\nmsg.payload = {\n    today,\n    items,\n    events: [],\n    top_n: 5\n};\n\nmsg.headers = {\n    \"Content-Type\": \"application/json\"\n};\nmsg.requestTimeout = 5000;\n\nreturn msg;",
         "outputs": 1,
@@ -69,7 +83,7 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 470,
+        "x": 490,
         "y": 320,
         "wires": [
             [
@@ -81,7 +95,7 @@
     {
         "id": "995db15405a87a58",
         "type": "http request",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Score Expiry",
         "method": "POST",
         "ret": "obj",
@@ -106,7 +120,7 @@
     {
         "id": "3d1ebfd22e8766d3",
         "type": "debug",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Scoring Output",
         "active": true,
         "tosidebar": true,
@@ -123,7 +137,7 @@
     {
         "id": "ab19e6ec7774acfa",
         "type": "debug",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Translated Batches",
         "active": false,
         "tosidebar": true,
@@ -133,19 +147,19 @@
         "targetType": "msg",
         "statusVal": "",
         "statusType": "auto",
-        "x": 650,
-        "y": 420,
+        "x": 730,
+        "y": 400,
         "wires": []
     },
     {
         "id": "9cf6fabc205b2ea8",
         "type": "catch",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Catch API Outages",
         "scope": null,
         "uncaught": false,
         "x": 350,
-        "y": 460,
+        "y": 500,
         "wires": [
             [
                 "3d6d6cefa93b487d",
@@ -156,7 +170,7 @@
     {
         "id": "3d6d6cefa93b487d",
         "type": "debug",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "API Error",
         "active": true,
         "tosidebar": true,
@@ -167,13 +181,13 @@
         "statusVal": "",
         "statusType": "auto",
         "x": 560,
-        "y": 460,
+        "y": 480,
         "wires": []
     },
     {
         "id": "a882ce5e286e64f3",
         "type": "http in",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "GET /api/freshtrack/sync",
         "url": "/api/freshtrack/sync",
         "method": "get",
@@ -191,7 +205,7 @@
     {
         "id": "8bc6c2f767aab670",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Pack Sync Response",
         "func": "if (!msg.res) return null;\n\nconst recPayload = msg.payload || {};\nmsg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\nmsg.payload = {\n    today: recPayload.today || new Date().toISOString().slice(0, 10),\n    batches: msg._rawBatches || [],\n    recommendations: Array.isArray(recPayload.recommendations) ? recPayload.recommendations : []\n};\nreturn msg;",
         "outputs": 1,
@@ -212,7 +226,7 @@
     {
         "id": "ff79a6af4ac6b278",
         "type": "http response",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Sync Response",
         "statusCode": "",
         "headers": {},
@@ -223,7 +237,7 @@
     {
         "id": "f6185b74702c695c",
         "type": "http in",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "POST /api/batches",
         "url": "/api/batches",
         "method": "post",
@@ -241,7 +255,7 @@
     {
         "id": "cf89b4604d3a4449",
         "type": "http request",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Flask POST /batches",
         "method": "POST",
         "ret": "obj",
@@ -265,7 +279,7 @@
     {
         "id": "3cec61701b7eeff5",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Pass Batch Response",
         "func": "msg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\n\n// Forward Flask's status code (e.g., 201 Created, 400 Bad Request), fallback to 200\nmsg.statusCode = msg.statusCode || 200;\n\nreturn msg;",
         "outputs": 1,
@@ -285,7 +299,7 @@
     {
         "id": "4787be0647e58f62",
         "type": "http response",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Batch Response",
         "statusCode": "",
         "headers": {},
@@ -296,7 +310,7 @@
     {
         "id": "e7a008135dcf3353",
         "type": "websocket out",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "WS FreshTrack Out",
         "server": "dd93efa4ec9e3067",
         "client": "",
@@ -307,7 +321,7 @@
     {
         "id": "55ae9b3cba98a0d1",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Pack WS Sync Payload",
         "func": "const count = Array.isArray(msg.payload?.recommendations)\n    ? msg.payload.recommendations.length\n    : (Array.isArray(msg.payload?.batches) ? msg.payload.batches.length : 0);\n\nreturn {\n    payload: JSON.stringify({\n        stage: \"Node-RED\",\n        type: \"bridge_synced\",\n        timestamp: new Date().toISOString(),\n        summary: `Synced ${count} batch(es)`\n    })\n};",
         "outputs": 1,
@@ -327,7 +341,7 @@
     {
         "id": "59a2abc4b10dcbf7",
         "type": "switch",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Has Batches?",
         "property": "skipScoring or $count(payload.items) = 0",
         "propertyType": "jsonata",
@@ -356,7 +370,7 @@
     {
         "id": "cc02fcc030b5501d",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Empty Sync Payload",
         "func": "msg.statusCode = 200;\nmsg.payload = {\n    batches: [],\n    scores: [],\n    top_n: 5,\n    discarded_count: 0,\n    empty: true\n};\nreturn msg;",
         "outputs": 1,
@@ -376,7 +390,7 @@
     {
         "id": "536a2bc41189ce22",
         "type": "http in",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "",
         "url": "/api/batches/:id",
         "method": "patch",
@@ -394,7 +408,7 @@
     {
         "id": "bca1e47483782eed",
         "type": "http request",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "",
         "method": "use",
         "ret": "txt",
@@ -418,7 +432,7 @@
     {
         "id": "b347df40fd83f2b1",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Prep Patch Request",
         "func": "const id = msg.req?.params?.id;\nmsg.url = `http://127.0.0.1:5000/batches/${id}`;\nmsg.method = \"PATCH\";\nreturn msg;",
         "outputs": 1,
@@ -438,7 +452,7 @@
     {
         "id": "44a3efe5316a0af5",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Pass Patch Response",
         "func": "msg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\nmsg.statusCode = msg.statusCode || 200;\nreturn msg;",
         "outputs": 1,
@@ -458,7 +472,7 @@
     {
         "id": "e4165972e86e13ae",
         "type": "http response",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Patch Response",
         "statusCode": "",
         "headers": {},
@@ -469,7 +483,7 @@
     {
         "id": "ac4a31b0dd7ed908",
         "type": "http in",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "",
         "url": "/api/batches/:id",
         "method": "delete",
@@ -487,7 +501,7 @@
     {
         "id": "2820d0176c77c92e",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Prep Delete Request",
         "func": "const id = msg.req?.params?.id;\nmsg.url = `http://127.0.0.1:5000/batches/${id}`;\nmsg.method = \"DELETE\";\nreturn msg;",
         "outputs": 1,
@@ -507,7 +521,7 @@
     {
         "id": "df9ec4c1bacb5679",
         "type": "http request",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "",
         "method": "use",
         "ret": "txt",
@@ -531,7 +545,7 @@
     {
         "id": "25f6bca7f7b83152",
         "type": "http response",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Delete Response",
         "statusCode": "",
         "headers": {},
@@ -542,7 +556,7 @@
     {
         "id": "129546e9f3c768bf",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Pass Delete Response",
         "func": "msg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\nmsg.statusCode = msg.statusCode || 200;\nreturn msg;",
         "outputs": 1,
@@ -562,7 +576,7 @@
     {
         "id": "a8c9ee8658b1f5af",
         "type": "function",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Format Sync Error",
         "func": "if (!msg.res) return null;\n\nmsg.statusCode = 502;\nmsg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"Access-Control-Allow-Origin\": \"*\"\n};\nmsg.payload = {\n    error: \"Upstream service unavailable\",\n    details: msg.error?.message || \"Failed to sync FreshTrack data\"\n};\nreturn msg;",
         "outputs": 1,
@@ -572,7 +586,7 @@
         "finalize": "",
         "libs": [],
         "x": 590,
-        "y": 520,
+        "y": 540,
         "wires": [
             [
                 "29ca4b113c613695"
@@ -582,18 +596,12 @@
     {
         "id": "29ca4b113c613695",
         "type": "http response",
-        "z": "7df59b8e5f7de069",
+        "z": "223fb8a0ef5ed7e3",
         "name": "Sync Error Response",
         "statusCode": "",
         "headers": {},
         "x": 840,
-        "y": 520,
+        "y": 540,
         "wires": []
-    },
-    {
-        "id": "dd93efa4ec9e3067",
-        "type": "websocket-listener",
-        "path": "/ws/freshtrack",
-        "wholemsg": "false"
     }
 ]
